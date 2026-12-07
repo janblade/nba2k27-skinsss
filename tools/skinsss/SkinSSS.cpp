@@ -142,6 +142,7 @@ struct Build
 const Build kBuilds[] = {
     { "38168b6b95ebfe81 (Aug 2026)", 0x8cb6a0, 0x8cb742, 0x0 },
     { "aedc1d23f78206b1 (Dec 2026 update)", 0x8d57f0, 0x8d5892, 0x97c50 },
+    { "bc474d06ba1c7f82 (Dec 8 2026 update)", 0x8d5890, 0x8d5932, 0x98c50 },
 };
 uint32_t g_varDelta = 0;
 const char* g_buildId = "unknown";
