@@ -20,7 +20,7 @@ from npimg import gauss
 SIZE = 1024
 SS = 4                              # rivulets and beads are drawn at SS x SS per texel, then averaged down
 FILM = 0.45
-EDGE = 0.6                          # sheen at the UV island edges
+EDGE = 0.4                          # sheen of the least sweaty skin, also at every UV island edge
 PARTS = {   # texels per cm; sheen blur cm; rivulets per cm2 of sweaty skin, half-width mm, length cm; beads per cm2
     'face':  dict(tpc=22.5, blur=1.1, riv=0.12, w=(0.45, 0.80), len=(1.5, 5.0), beads=20.0, gap=5),
     'chest': dict(tpc=9.4,  blur=2.2, riv=0.035, w=(1.00, 1.60), len=(3.0, 11.0), beads=0.0, gap=12),
@@ -76,8 +76,8 @@ def main(part, guide_png, flow_npy, out_png, seed=1):
     site = sweaty ** 2
     # damp everywhere, wetter where it is sweaty; one constant value at every island edge, so no seam shows
     inner = smooth((gauss(cov.astype(float), 1.3 * tpc) - 0.55) / 0.43)
-    film = (EDGE + (0.35 + 0.65 * sweaty - EDGE) * inner) * cov
-    E = 0.5 + (E - 0.5) * inner
+    film = (EDGE + (1 - EDGE) * sweaty * inner) * cov
+    E = E * inner
     bead_site = np.zeros_like(E)
     if part == 'face':
         yw = gauss(fl[..., 3], 2.0)                         # height on the head, cm

@@ -22,7 +22,7 @@ from tldtex import dds_header         # noqa: E402
 from sweatgen import FILM, EDGE       # noqa: E402
 
 STREAKS = ['face', 'chest', 'legs', 'torso']
-TORSO = (0.5, 0.5, FILM * EDGE, (1.05 - 0.475) / 0.8)     # sweatgen.py's value at an island edge
+TORSO = (0.5, 0.5, FILM * EDGE, (1.05 - 0.70) / 0.8)     # sweatgen.py's value at an island edge
 
 
 def txtr_text(name, t):
