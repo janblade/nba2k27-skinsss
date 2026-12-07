@@ -1,6 +1,6 @@
 # SkinSSS: skin shading mod for NBA 2K27 (OptiScaler plugin)
 
-An [OptiScaler](https://github.com/optiscaler/OptiScaler) ASI plugin and toolchain that replaces NBA 2K27's player
+An [OptiScaler](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass) ASI plugin and toolchain that replaces NBA 2K27's player
 skin shading with our own: subsurface scattering, a dual-lobe skin highlight, skin ambient, and wet skin with
 procedurally generated sweat. Shaders are swapped at pipeline creation (D3D12), so the game's files are not modified.
 
@@ -39,13 +39,18 @@ All shader changes are our own designs from published techniques. No shader code
 
 ## Install
 
-You need NBA 2K27 (Steam, December 2026 update) with OptiScaler installed in the game folder, with its plugins enabled.
+1. Install **[OptiScaler-F5](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/releases/latest)** in the game folder. It's the
+   OptiScaler build this mod is made and tested with.
+2. In `OptiScaler.ini`, under `[Plugins]`, set `LoadAsiPlugins=true`. It is off by default, and the mod doesn't load
+   without it.
+3. Close the game. If you already have `mods\char\fpglobal.iff` from another mod, back it up: this mod replaces it, and
+   the two can't be combined.
+4. Download the latest `SkinSSS-<version>.zip` from
+   [Releases](https://github.com/janblade/nba2k27-skinsss/releases) and extract it into the game folder (the one with
+   `NBA2K27.exe`).
 
-1. Close the game.
-2. If you already have `mods\char\fpglobal.iff` from another mod, back it up: this mod replaces it, and the two can't be
-   combined.
-3. Download `SkinSSS-<version>.zip` from [Releases](https://github.com/janblade/nba2k27-skinsss/releases) and extract it
-   into the game folder (the one with `NBA2K27.exe`).
+Check [Game versions](#game-versions) for the NBA 2K27 builds each release supports. To update the mod, extract the new zip
+over the old one; keep a copy of `SkinSSS.ini` first if you changed settings.
 
 To uninstall, delete `OptiScaler\plugins\SkinSSS.asi`, `SkinSSS.ini` and the `SkinSSS` folder next to them, and
 `mods\char\fpglobal.iff`.
