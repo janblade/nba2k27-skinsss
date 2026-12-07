@@ -56,7 +56,8 @@ again; your `SkinSSS.ini` is kept.
 
 The plugin checks the game executable and stays off on an unknown build; its log says so. Shaders that 2K recompiles
 get new digests. `build_shaders.py` then stops with "no known shader set", and the new digests need adding to
-`tools\build\targets.py` and to the name table in `SkinSSS.cpp`. The patch generators find their anchors by data flow,
+`tools\build\targets.py` and to the name table in `SkinSSS.cpp`. A new executable also needs an
+entry in the plugin's build table (`kBuilds` in `SkinSSS.cpp`). The patch generators find their anchors by data flow,
 so they usually work on the recompiled shaders unchanged.
 
 ## Settings
