@@ -1,234 +1,166 @@
 # sweatgen.py <part> <guide rgba png> <flow npy> <out png> [seed]
-# Our own sweat-streak map for NBA 2K27's player skin (face / chest(arms) / legs), same packing as the game's:
+# Our own sweat-streak map for NBA 2K27's player skin (face / chest(arms) / legs):
 #   RG = tangent-space normal xy * 0.5 + 0.5   (nx = -dH/dx, ny = +dH/dy, image y down; checked against the game's maps)
-#   B  = wet strength once revealed: film-only texels <= 0.3 (gloss), beads / rivulets 0.3 + 0.7 * strength.
-#        The stock shader blends gloss and the sweat normal by B; ours uses B <= 0.3 for gloss, the rest for relief.
-#   A  = reveal order: a texel shows once the player's sweat level > 1.05 - 0.8 * A (so A = (1.05 - t) / 0.8)
-# Model (physical, our design):
-#   - beads nucleate where sweat glands are dense (the guide's alpha, heavily blurred, says where the game wants sweat);
-#   - each bead is a spherical cap (contact angle ~50 deg on skin + sebum) that grows over the match;
-#   - a bead runs once its radius beats a slope-dependent pinning limit (contact-angle hysteresis); runners follow the
-#     surface gravity field from the real mesh (flowfield.py), meander, sweep up the small beads in their way, lose
-#     volume to a thin rivulet behind them, shed residue beads along it and stop in a pooled end drop;
-#   - timing: beads first (cores, then growth), trails extend downwards as the level rises; a faint damp film late.
+#   B  = water: 0 .. FILM is a damp film (gloss only, the skin keeps its pores), FILM .. 1 is raised water (gloss + normal)
+#   A  = reveal order: water fades in as the player's sweat level passes 1.05 - 0.8 * A
+# B and A are continuous, with soft edges, so ordinary averaged mips and filtering are right (no ids, no yes/no tests).
+# Model (v15):
+#   - a broad soft sheen where the game wants sweat (the guide's alpha, heavily blurred);
+#   - a few thin rivulets inside it: they follow the surface gravity field of the real mesh (flowfield.py), meander,
+#     vary in width and taper out at both ends;
+#   - beads only on the face (forehead, upper lip). The arm and leg maps hold about 1 texel per mm, so a bead there
+#     became a 2..4 mm hard dot: isolated dots smoother than the skin around them reflect the dark arena and looked
+#     like splashed mud (v3-v14). Fine beads on arms and legs come from the tiled map (beadtile.py).
 # Game-derived inputs (guide, flow) stay out of repos; so does the output.
 import sys
 import numpy as np
 from PIL import Image
 from npimg import gauss
 
-PARTS = {   # texels per cm at 1024, bead density per cm2 of full-emission skin, runner chance scale, film strength
-    'face':  dict(tpc=22.5, dens=12.0, run=0.85, film=0.30, maxlen_cm=6.5),
-    'chest': dict(tpc=9.4,  dens=5.0, run=0.6, film=0.26, maxlen_cm=10.0),
-    'legs':  dict(tpc=11.3, dens=3.0, run=0.55, film=0.22, maxlen_cm=12.0),
-}
 SIZE = 1024
-THETA_BEAD = np.radians(30.0)    # G-buffer has one normal for diffuse and specular: keep the relief
-# gentle, or the skin itself looks lumpy (v2 at 34/24 deg read as melted wax); low roughness still makes it sparkle
-THETA_TRAIL = np.radians(32.0)   # v5: 13/9 and 19/16 read flat in game: a rivulet only glints where its cross-section
-# normal faces the light, so the normal range (contact angle) matters more than width
+SS = 4                              # rivulets and beads are drawn at SS x SS per texel, then averaged down
+FILM = 0.45
+EDGE = 0.6                          # sheen at the UV island edges
+PARTS = {   # texels per cm; sheen blur cm; rivulets per cm2 of sweaty skin, half-width mm, length cm; beads per cm2
+    'face':  dict(tpc=22.5, blur=1.1, riv=0.12, w=(0.45, 0.80), len=(1.5, 5.0), beads=20.0),
+    'chest': dict(tpc=9.4,  blur=2.2, riv=0.035, w=(1.00, 1.60), len=(3.0, 11.0), beads=0.0),
+    'legs':  dict(tpc=11.3, blur=2.2, riv=0.030, w=(0.90, 1.45), len=(3.0, 12.0), beads=0.0),
+}
+THETA = np.radians(62.0)            # cap angle as drawn; averaged down to the map it is about 35 deg at the rim
 
 
-def cap_profile(d, a, theta):
-    """height of a spherical cap of base radius a and contact angle theta at distance d (same units)."""
-    R = a / np.sin(theta)
-    h0 = R * (1 - np.cos(theta))
-    z = np.sqrt(np.maximum(R * R - d * d, 0)) - (R - h0)
-    return np.where(d < a, np.maximum(z, 0), 0)
+def smooth(x):
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
 
 
-class Canvas:
-    def __init__(self, n):
-        self.H = np.zeros((n, n))           # height in texels
-        self.T = np.full((n, n), 9.0)       # appear time (sweat level)
-        self.B = np.zeros((n, n))
-        self.n = n
-
-    def stamp(self, x, y, a, theta, t0, grow, fid):
-        # B of relief texels = 0.3 + 0.7 * feature id (one id per bead / per runner with its trail and drops); our shader
-        # keeps a different subset of ids per player (the game's map is shared by every player)
-        strength = 0.3 + 0.7 * fid
-        """bead / trail sample of base radius a (texels) at (x, y); appears at t0, rim grows out by `grow` levels."""
-        r = int(np.ceil(a + 1.5))
-        x0, x1 = max(int(x) - r, 0), min(int(x) + r + 1, self.n)
-        y0, y1 = max(int(y) - r, 0), min(int(y) + r + 1, self.n)
-        if x1 <= x0 or y1 <= y0:
-            return
-        ys, xs = np.mgrid[y0:y1, x0:x1]
-        d = np.hypot(xs + 0.5 - x, ys + 0.5 - y)
-        h = cap_profile(d, a, theta)
-        inside = d < a + 0.75
-        t = t0 + grow * np.clip(d / max(a, 1e-3), 0, 1.2) ** 2
-        sl = (slice(y0, y1), slice(x0, x1))
-        self.H[sl] = np.maximum(self.H[sl], h)
-        self.T[sl] = np.where(inside, np.minimum(self.T[sl], t), self.T[sl])
-        self.B[sl] = np.where(inside & (self.B[sl] <= 0.3), strength, self.B[sl])
+def stamp(H, T, x, y, a, t):
+    """spherical cap of base radius a at (x, y), all in fine texels; T keeps the reveal level of the water there."""
+    r = int(np.ceil(a)) + 1
+    n = H.shape[0]
+    x0, x1, y0, y1 = max(int(x) - r, 0), min(int(x) + r + 1, n), max(int(y) - r, 0), min(int(y) + r + 1, n)
+    if x1 <= x0 or y1 <= y0:
+        return
+    ys, xs = np.mgrid[y0:y1, x0:x1]
+    d2 = (xs + 0.5 - x) ** 2 + (ys + 0.5 - y) ** 2
+    R = a / np.sin(THETA)
+    h = np.where(d2 < a * a, np.sqrt(np.maximum(R * R - d2, 0)) - R * np.cos(THETA), 0)
+    sl = (slice(y0, y1), slice(x0, x1))
+    T[sl] = np.where((h > 0) & (T[sl] > t), t, T[sl])
+    H[sl] = np.maximum(H[sl], h)
 
 
-def bilinear(f, x, y):
-    n = f.shape[0]
-    x = min(max(x - 0.5, 0), n - 1.001)
-    y = min(max(y - 0.5, 0), n - 1.001)
-    i, j = int(y), int(x)
-    fy, fx = y - i, x - j
-    return (f[i, j] * (1 - fx) * (1 - fy) + f[i, j + 1] * fx * (1 - fy)
-            + f[i + 1, j] * (1 - fx) * fy + f[i + 1, j + 1] * fx * fy)
+def down(a):
+    n = a.shape[0] // SS
+    return a.reshape(n, SS, n, SS).mean((1, 3))
 
 
 def main(part, guide_png, flow_npy, out_png, seed=1):
     P = PARTS[part]
     rng = np.random.default_rng(seed)
     tpc = P['tpc']
-    mm = tpc / 10.0                                        # texels per mm
-    g = np.array(Image.open(guide_png).convert('RGBA')).astype(np.float64) / 255
-    if g.shape[0] != SIZE:
-        g = np.array(Image.fromarray((g * 255).astype(np.uint8)).resize((SIZE, SIZE), Image.BILINEAR)) / 255.0
+    mm = tpc / 10.0
+    g = np.array(Image.open(guide_png).convert('RGBA').resize((SIZE, SIZE), Image.BILINEAR))[..., 3] / 255.0
     fl = np.load(flow_npy)
     k = SIZE // fl.shape[0]
     fl = np.repeat(np.repeat(fl, k, 0), k, 1)
     cov = gauss(fl[..., 2], 1.0) > 0.5                      # inside a UV island
-    fx = gauss(fl[..., 0], 6.0)
-    fy = gauss(fl[..., 1], 6.0)
+    fx, fy = gauss(fl[..., 0], 6.0), gauss(fl[..., 1], 6.0)
     slope = np.hypot(fx, fy)
-    fl_n = np.maximum(slope, 1e-6)
-    dx, dy = fx / fl_n, fy / fl_n
 
-    # emission: where the game puts sweat, broadened (glands are everywhere there, streak lines are only its art)
-    E = gauss(g[..., 3], 0.9 * tpc)
-    E = np.clip(E / max(np.quantile(E[cov], 0.995), 1e-6), 0, 1) * cov
-    E = E ** 0.8
-    if part == 'face':   # glands and pooling: forehead / temples / upper lip carry most of it
-        yw = gauss(fl[..., 3], 2.0)
-        fore = np.clip((yw - 66.0) / 6.0, 0, 1)
-        lip = np.exp(-((yw - 56.5) / 1.6) ** 2)
-        E = E * (0.35 + 0.65 * np.maximum(fore, 0.8 * lip))
+    # where sweat is: the guide blurred inside the islands, so the sheen does not darken towards UV seams
+    s = P['blur'] * tpc
+    E = gauss(g * cov, s) / np.maximum(gauss(cov.astype(float), s), 0.05)
+    E = np.clip(E / max(np.quantile(E[cov], 0.97), 1e-6), 0, 1) ** 0.6 * cov
+    sweaty = smooth((E - 0.12) / 0.75)
+    site = sweaty ** 2
+    # damp everywhere, wetter where it is sweaty; one constant value at every island edge, so no seam shows
+    inner = smooth((gauss(cov.astype(float), 1.3 * tpc) - 0.55) / 0.43)
+    film = (EDGE + (0.35 + 0.65 * sweaty - EDGE) * inner) * cov
+    E = 0.5 + (E - 0.5) * inner
+    bead_site = np.zeros_like(E)
+    if part == 'face':
+        yw = gauss(fl[..., 3], 2.0)                         # height on the head, cm
+        u = np.abs(np.arange(SIZE) - 512)[None, :]          # the face is centred in u; the sides are ears and nape
+        bead_site = sweaty * np.maximum(smooth((yw - 66.0) / 5.0) * smooth((400 - u) / 80),
+                                        0.8 * np.exp(-((yw - 56.5) / 1.4) ** 2) * smooth((110 - u) / 50))
 
-    cv = Canvas(SIZE)
-    area_cm2 = (E.sum()) / (tpc * tpc)
-    nb = int(P['dens'] * area_cm2)
-    # rejection-sample bead sites with a minimum spacing (glands are not clumped)
-    cell = 3
-    occ = {}
-    beads = []
-    tries = 0
-    while len(beads) < nb and tries < nb * 40:
-        tries += 1
-        x, y = rng.uniform(0, SIZE, 2)
-        e = E[int(y), int(x)]
-        if rng.random() > e:
+    H = np.zeros((SIZE * SS, SIZE * SS))
+    T = np.full(H.shape, 9.0)
+
+    def pick(w):
+        while True:
+            x, y = rng.uniform(0, SIZE, 2)
+            if rng.random() < w[int(y), int(x)]:
+                return x, y
+
+    nriv = int(P['riv'] * site.sum() / tpc ** 2 + 0.5)
+    drawn = 0
+    trail = np.zeros((SIZE, SIZE), bool)
+    for _ in range(nriv * 8):
+        if drawn >= nriv:
+            break
+        x, y = pick(site)
+        L = rng.uniform(*P['len']) * tpc
+        ang, pts, step = 0.0, [], 0.25
+        bend = rng.normal(0, 1, 64)
+        while len(pts) * step < L:
+            i, j = int(y), int(x)
+            if not (0 <= i < SIZE and 0 <= j < SIZE) or not cov[i, j] or slope[i, j] < 0.12 or trail[i, j]:
+                break                                       # off the skin, flat, or it joined an older rivulet
+            u = len(pts) * step / (7 * mm)                  # meander: a new heading about every 7 mm
+            b = int(u) % 63
+            ang = 0.28 * (bend[b] + (bend[b + 1] - bend[b]) * smooth(u - int(u)))
+            c, q, ca, sa = fx[i, j] / slope[i, j], fy[i, j] / slope[i, j], np.cos(ang), np.sin(ang)
+            x, y = x + (c * ca - q * sa) * step, y + (c * sa + q * ca) * step
+            pts.append((x, y))
+        n = len(pts)
+        if n * step < 0.6 * P['len'][0] * tpc:
             continue
-        a = float(np.clip(rng.lognormal(np.log(0.45), 0.55), 0.15, 2.2)) * mm   # base radius, texels
-        key = (int(x) // cell, int(y) // cell)
-        if any(occ.get((key[0] + i, key[1] + j)) for i in (-1, 0, 1) for j in (-1, 0, 1)):
-            continue
-        occ[key] = True
-        t0 = float(np.clip(0.22 + 0.55 * (1 - e) + rng.normal(0, 0.10), 0.2, 0.98))
-        beads.append([x, y, a, t0, e, True])
-    beads = np.array(beads, dtype=object)
+        drawn += 1
+        w0 = rng.uniform(*P['w']) * mm
+        t0 = rng.uniform(0.35, 0.75)
+        wob = np.interp(np.arange(n) * step / (9 * mm) % 60, np.arange(64), rng.uniform(0.7, 1.1, 64))
+        for m, (px, py) in enumerate(pts):
+            f = m / n
+            w = w0 * wob[m] * smooth(f / 0.25) ** 0.5 * smooth((1 - f) / 0.12) ** 0.5
+            if w * SS > 0.8:
+                stamp(H, T, px * SS, py * SS, w * SS, t0 + 0.22 * f)
+        for px, py in pts[:-1]:
+            trail[min(int(py), SIZE - 1), min(int(px), SIZE - 1)] = True
 
-    # spatial hash for sweeping
-    grid = {}
-    for i, b in enumerate(beads):
-        grid.setdefault((int(b[0]) // 8, int(b[1]) // 8), []).append(i)
+    nb = int(P['beads'] * bead_site.sum() / tpc ** 2)
+    for _ in range(nb):
+        x, y = pick(bead_site)
+        a = float(np.clip(rng.lognormal(np.log(0.36), 0.45), 0.2, 0.95)) * mm * SS
+        t = rng.uniform(0.3, 0.85)
+        stamp(H, T, x * SS, y * SS, a, t)
+        if rng.random() < 0.35:                             # merged neighbour: not every drop is round
+            q = rng.uniform(0, 2 * np.pi)
+            stamp(H, T, x * SS + np.cos(q) * a * 0.8, y * SS + np.sin(q) * a * 0.8, a * rng.uniform(0.5, 0.9), t)
 
-    maxlen = P['maxlen_cm'] * tpc
-    runners = 0
-    order = rng.permutation(len(beads))
-    for i in order:
-        x, y, a, t0, e, alive = beads[i]
-        if not alive:
-            continue
-        s = bilinear(slope, x, y)
-        # pinning: bigger beads on steeper skin let go; sweat-heavy areas feed beads until they do
-        a_crit = (1.15 * mm) / (0.35 + s) * (1.0 / P['run'])
-        a_eff = a * (1 + 0.9 * e)
-        if a_eff < a_crit or rng.random() < 0.35:
-            continue
-        runners += 1
-        rid = float(rng.uniform(0.03, 0.97))
-        beads[i][5] = False
-        V = (a_eff / mm) ** 3                                 # volume ~ r^3, in mm^3 units
-        V0 = V
-        ang = 0.0
-        L = 0.0
-        t_start = t0 + 0.08
-        px, py = x, y
-        pts = []
-        step = 0.6
-        while L < maxlen and V > 0.05 * V0 + 0.02:
-            if not cov[min(int(py), SIZE - 1), min(int(px), SIZE - 1)]:
-                break
-            s = bilinear(slope, px, py)
-            if s < 0.12:                                     # nearly flat: it pools here
-                break
-            ang += rng.normal(0, 0.10) - 0.08 * ang          # meander, damped
-            ux, uy = bilinear(dx, px, py), bilinear(dy, px, py)
-            ca, sa = np.cos(ang), np.sin(ang)
-            ux, uy = ux * ca - uy * sa, ux * sa + uy * ca
-            px, py = px + ux * step, py + uy * step
-            L += step
-            w = 0.55 * mm * (V ** (1 / 3)) * (0.75 + 0.25 * np.sin(L / (3.2 * mm) + i))   # rivulet half-width, pinches
-            V -= 0.0065 * (w / mm) * (step / mm)            # volume left behind in the film
-            pts.append((px, py, w, L))
-            # sweep up beads in the path
-            for key in ((int(px) // 8 + a_, int(py) // 8 + b_) for a_ in (-1, 0, 1) for b_ in (-1, 0, 1)):
-                for j in grid.get(key, ()):
-                    bj = beads[j]
-                    if bj[5] and np.hypot(bj[0] - px, bj[1] - py) < w + bj[2]:
-                        bj[5] = False
-                        V += (bj[2] / mm) ** 3
-        if not pts:
-            continue
-        Ltot = pts[-1][3]
-        for (qx, qy, w, l) in pts[::1]:
-            tt = t_start + 0.38 * (l / max(Ltot, 1)) * min(1.0, Ltot / maxlen + 0.4)
-            cv.stamp(qx, qy, min(max(w, 1.6), 2.4 * mm), THETA_TRAIL, tt, 0.05, rid)   # >= ~2.6 texels wide: thinner reads as a line, not water
-        # residue beads shed along the trail (rivulet break-up)
-        nres = int(Ltot / (2.2 * mm))
-        for _ in range(nres):
-            l = rng.uniform(0, Ltot)
-            q = pts[min(int(l / step), len(pts) - 1)]
-            off = rng.normal(0, 0.6) * q[2]
-            nx_, ny_ = -bilinear(dy, q[0], q[1]), bilinear(dx, q[0], q[1])
-            tt = t_start + 0.38 * l / max(Ltot, 1) + 0.05
-            cv.stamp(q[0] + nx_ * off, q[1] + ny_ * off, min(q[2] * rng.uniform(0.6, 1.2), 1.2 * mm), THETA_BEAD, tt, 0.04, rid)
-        # the pooled drop at the end (and a smaller lead drop just above it)
-        ex, ey, ew, _ = pts[-1]
-        a_end = min(0.62 * mm * max(V, 0.1) ** (1 / 3) + ew, 2.8 * mm)
-        t_end = t_start + 0.38 * min(1.0, Ltot / maxlen + 0.4)
-        cv.stamp(ex, ey, a_end, THETA_BEAD, t_end, 0.06, rid)
-        # origin bead stays (wider, it keeps feeding)
-        cv.stamp(x, y, a * 1.15, THETA_BEAD, t0, 0.10, rid)
+    wet = (H > 0).astype(float)
+    relief = np.clip(gauss(down(wet), 0.45) * 1.15, 0, 1)
+    Hs = gauss(H, 0.35 * SS)
+    nx = -down((np.roll(Hs, -1, 1) - np.roll(Hs, 1, 1)) * 0.5)
+    ny = down((np.roll(Hs, -1, 0) - np.roll(Hs, 1, 0)) * 0.5)
+    nz = np.sqrt(1 + nx * nx + ny * ny)
 
-    for b in beads:
-        if b[5]:
-            cv.stamp(b[0], b[1], b[2], THETA_BEAD, b[3], 0.16, float(rng.uniform(0.03, 0.97)))
+    # reveal level: the sheen comes up from the sweatiest skin outwards; water keeps its own time, spread a little past
+    # its edge so filtering never mixes in a "dry" value
+    t_film = 0.25 + 0.45 * (1 - E)
+    wb = gauss(down(wet), 1.2)
+    tb = gauss(down(np.where(wet > 0, T, 0)), 1.2) / np.maximum(wb, 1e-4)
+    mix = smooth(wb / 0.15)
+    t = t_film * (1 - mix) + tb * mix
 
-    # late, faint damp film over the sweatiest skin (no relief: gloss only)
-    film = P['film'] * np.clip((E - 0.2) / 0.45, 0, 1) ** 0.7
-    t_film = 0.62 + 0.30 * (1 - E)
-    fm = (film > 0.01) & (cv.B < film) & (cv.B <= 0.3)
-    cv.B[fm] = film[fm]
-    cv.T[fm] = np.minimum(cv.T[fm], t_film[fm])
-
-    Hs = gauss(cv.H, 0.7)
-    gxh = (np.roll(Hs, -1, 1) - np.roll(Hs, 1, 1)) * 0.5
-    gyh = (np.roll(Hs, -1, 0) - np.roll(Hs, 1, 0)) * 0.5
-    n = np.stack([-gxh, gyh, np.ones_like(Hs)], -1)
-    n /= np.linalg.norm(n, axis=-1, keepdims=True)
-    A = np.clip((1.05 - cv.T) / 0.8, 0, 1)
-    A[cv.T > 1.04] = 0
-    B = np.clip(cv.B, 0, 1)
-    out = np.zeros((SIZE, SIZE, 4))
-    out[..., 0] = n[..., 0] * 0.5 + 0.5
-    out[..., 1] = n[..., 1] * 0.5 + 0.5
-    out[..., 2] = B
-    out[..., 3] = A
-    out[~cov] = (0.5, 0.5, 0.0, 0.0)
-    out[..., 2] = np.where(out[..., 3] > 0, out[..., 2], 0.0)
+    # water pad: carry the sheen a few texels past the islands, so the mips do not pull dry skin in at the seams
+    film = np.where(cov, film, EDGE * (gauss(cov.astype(float), 4.0) > 0.01))
+    B = FILM * film * (1 - relief) + relief
+    out = np.stack([nx / nz * 0.5 + 0.5, ny / nz * 0.5 + 0.5, B, np.clip((1.05 - t) / 0.8, 0, 1)], -1)
     Image.fromarray(np.clip(np.rint(out * 255), 0, 255).astype(np.uint8)).save(out_png)
-    print(part, 'beads', len(beads), 'runners', runners, 'texels wet', round(float((A > 0).mean()), 4),
-          'A q', np.quantile(A[A > 0], [0.1, 0.5, 0.9]).round(3) if (A > 0).any() else '-')
+    print(part, 'rivulets', drawn, 'beads', nb, 'film cover %.3f' % (film > 0.5)[cov].mean(),
+          'raised %.4f' % (relief > 0.5)[cov].mean(), 'max slope %.2f' % np.hypot(nx, ny).max())
 
 
 if __name__ == '__main__':

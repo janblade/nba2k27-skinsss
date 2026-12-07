@@ -1,8 +1,7 @@
 # blender -b -P blender_lookdev.py -- <body.obj> <part> <out.png> <level> <map png> [<map png> ...]
-# Look-dev render of sweat maps on the exported player mesh (Cycles). The map is wired like NBA 2K27's head shader:
-#   revealed = level > 1.05 - 0.8 A ; mask = B * revealed ; sweat normal (RG, OpenGL-style) blended in by
-#   saturate(1.75 mask) and scaled by the level ; roughness lerps from dry skin to the wet floor by the mask.
-# One render per map, tiled side by side into <out.png>. Skin: Principled BSDF with random-walk subsurface.
+# Look-dev render of sweat maps on the exported player mesh (Cycles). Maps are wired like our wet-skin shader; the tiled
+# micro-sweat map (sweat_normal.png) is read from the same folder. One render per map: <out>_0.png, <out>_1.png, ...
+import os
 import sys
 import bpy
 import numpy as np
@@ -14,6 +13,7 @@ VIEWS = {   # camera location / target in Blender space (OBJ Y-up imported as Z-
     'face': ((16.0, -62.0, 72.0), (0.0, 0.0, 65.0), 30.0),
     'face_front': ((0.0, -55.0, 64.0), (0.0, 0.0, 63.0), 30.0),
     'chest': ((-30.0, -110.0, 40.0), (-30.0, 0.0, 30.0), 50.0),
+    'arm': ((-58.0, -50.0, 45.0), (-25.0, 0.0, 37.0), 50.0),
     'legs': ((0.0, -120.0, -55.0), (0.0, 0.0, -55.0), 50.0),
 }
 
@@ -29,14 +29,14 @@ try:
     sc.cycles.device = 'GPU'
 except Exception as e:
     print('GPU setup failed, CPU:', e)
-sc.cycles.samples = 96
-sc.cycles.use_denoising = True
-sc.render.resolution_x = 760
-sc.render.resolution_y = 760
+sc.cycles.samples = 400
+sc.cycles.use_denoising = False     # the denoiser eats the micro beads
+sc.render.resolution_x = 900
+sc.render.resolution_y = 900
 sc.view_settings.view_transform = 'AgX'
 
 bpy.ops.wm.obj_import(filepath=obj_path, use_split_groups=True)
-grp = 'face' if part.startswith('face') else part
+grp = 'face' if part.startswith('face') else 'chest' if part == 'arm' else part
 keep = [o for o in sc.objects if o.type == 'MESH' and o.name.split('.')[0] == grp]
 for o in list(sc.objects):
     if o.type == 'MESH' and o not in keep:
@@ -84,55 +84,76 @@ cam.rotation_euler = mathutils.Vector(d.tolist()).to_track_quat('-Z', 'Y').to_eu
 
 
 def material(map_path):
+    """map dir/<part>.png + sweat_normal.png, wired like gen_wetskin_ps.py v15 ('v14' in the path: the v14 shader)."""
+    old = 'v14' in map_path
     m = bpy.data.materials.new('skin')
     m.use_nodes = True
-    nt = m.node_tree
-    N = nt.nodes
-    Lk = nt.links
+    N, Lk = m.node_tree.nodes, m.node_tree.links
     bsdf = N['Principled BSDF']
     bsdf.inputs['Base Color'].default_value = (0.30, 0.17, 0.11, 1)
     bsdf.inputs['Subsurface Weight'].default_value = 1.0
     bsdf.inputs['Subsurface Radius'].default_value = (1.0, 0.37, 0.19)
     bsdf.inputs['Subsurface Scale'].default_value = 0.35
     bsdf.inputs['IOR'].default_value = 1.4
-    tex = N.new('ShaderNodeTexImage')
-    tex.image = bpy.data.images.load(map_path)
-    tex.image.colorspace_settings.name = 'Non-Color'
-    tex.interpolation = 'Cubic'
-    sep = N.new('ShaderNodeSeparateColor')
-    Lk.new(tex.outputs['Color'], sep.inputs[0])
 
     def op(kind, a, b=None, clamp=False):
         n = N.new('ShaderNodeMath')
         n.operation = kind
         n.use_clamp = clamp
         for i, v in enumerate((a, b)):
-            if v is None:
-                continue
             if isinstance(v, (int, float)):
                 n.inputs[i].default_value = v
-            else:
+            elif v is not None:
                 Lk.new(v, n.inputs[i])
         return n.outputs[0]
 
-    # revealed = A > 1.05 - 0.8 A  <=>  0.8 A > 1.05 - level
-    rev = op('GREATER_THAN', op('MULTIPLY', tex.outputs['Alpha'], 0.8), 1.05 - level)
-    mask = op('MULTIPLY', sep.outputs[2], rev)
-    w = op('MULTIPLY', mask, 1.75, clamp=True)
-    # sweat normal xy scaled by level * w, z rebuilt
-    nx = op('MULTIPLY', op('MULTIPLY', op('SUBTRACT', op('MULTIPLY', sep.outputs[0], 2.0), 1.0), level), w)
-    ny = op('MULTIPLY', op('MULTIPLY', op('SUBTRACT', op('MULTIPLY', sep.outputs[1], 2.0), 1.0), level), w)
+    def mul(a, b, clamp=False):
+        return op('MULTIPLY', a, b, clamp)
+
+    def lerp(a, b, t):
+        return op('ADD', a, mul(op('SUBTRACT', b, a), t))
+
+    def tex(path, scale=None):
+        t = N.new('ShaderNodeTexImage')
+        t.image = bpy.data.images.load(path)
+        t.image.colorspace_settings.name = 'Non-Color'
+        t.image.alpha_mode = 'CHANNEL_PACKED'
+        if scale:
+            uv, mp = N.new('ShaderNodeUVMap'), N.new('ShaderNodeMapping')
+            mp.inputs['Scale'].default_value = (scale, scale, 1)
+            Lk.new(uv.outputs[0], mp.inputs[0])
+            Lk.new(mp.outputs[0], t.inputs[0])
+        sp = N.new('ShaderNodeSeparateColor')
+        Lk.new(t.outputs['Color'], sp.inputs[0])
+        return (op('SUBTRACT', mul(sp.outputs[0], 2.0), 1.0), op('SUBTRACT', mul(sp.outputs[1], 2.0), 1.0),
+                sp.outputs[2], t.outputs['Alpha'])
+    sx, sy, sb, sa = tex(map_path)
+    tx, ty, _, ta = tex(os.path.join(os.path.dirname(map_path), 'sweat_normal.png'),
+                        (2 - level) * (13 if part.startswith('face') else 30))
+    REGION = 0.6                                            # the game's region mask (varies over the body)
+    past = op('SUBTRACT', level, op('SUBTRACT', 1.05, mul(sa, 0.8)))
+    if old:
+        rev = op('GREATER_THAN', past, 0.0)
+        raised = mul(op('GREATER_THAN', sb, 0.3), rev)
+        film, bead, target = mul(mul(sb, rev), REGION), ta, 0.09
+    else:
+        rev = mul(past, 5.0, True)
+        raised = mul(mul(op('SUBTRACT', sb, 0.45), 1 / 0.55, True), rev)
+        film = mul(op('MINIMUM', mul(sb, 0.5 / 0.45), 0.5), rev)
+        bead, target = mul(op('SUBTRACT', ta, 0.35), 1 / 0.65, True), 0.14
+    wet = op('MAXIMUM', op('MAXIMUM', film, raised), mul(ta, level * REGION))
+    nw = mul(op('MAXIMUM', raised, mul(bead, level * REGION)), 1.5, True)
+    nx, ny = (mul(lerp(t, mul(s_, level), raised), nw) for t, s_ in ((tx, sx), (ty, sy)))
     comb = N.new('ShaderNodeCombineColor')
-    Lk.new(op('ADD', op('MULTIPLY', nx, 0.5), 0.5), comb.inputs[0])
-    Lk.new(op('ADD', op('MULTIPLY', ny, 0.5), 0.5), comb.inputs[1])
-    comb.inputs[2].default_value = 1.0
+    Lk.new(op('ADD', mul(nx, 0.5), 0.5), comb.inputs[0])
+    Lk.new(op('ADD', mul(ny, 0.5), 0.5), comb.inputs[1])
+    nz = op('SQRT', op('SUBTRACT', 1.0, op('ADD', mul(nx, nx), mul(ny, ny)), True))
+    Lk.new(op('ADD', mul(nz, 0.5), 0.5), comb.inputs[2])
     nm = N.new('ShaderNodeNormalMap')
     nm.uv_map = ob.data.uv_layers[0].name
     Lk.new(comb.outputs[0], nm.inputs['Color'])
     Lk.new(nm.outputs[0], bsdf.inputs['Normal'])
-    # roughness: dry 0.52 -> wet 0.14 by the mask (the game: lerp towards max(0.21, droplet) with the wet weight)
-    rough = op('ADD', 0.52, op('MULTIPLY', mask, -0.38))
-    Lk.new(rough, bsdf.inputs['Roughness'])
+    Lk.new(lerp(0.50, lerp(0.21, target, raised), wet), bsdf.inputs['Roughness'])
     return m
 
 

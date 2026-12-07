@@ -3,15 +3,13 @@
 #   streak  = sample(sweatstreaks); shown = level > 1.05 - 0.8 * streak.a; mask = shown ? streak.b : 0
 #   wet     = max(droplets.a * level * region, mask * region) * fade       (gloss weight)
 #   nweight = saturate(1.75 * wet)                                          (sweat-normal blend weight)
-# Our changes (our design; wet-surface ideas from Lagarde 2013, "Water drop" series):
-#   1. relief and gloss are separated: B <= 0.3 is damp film (gloss only, the skin keeps its pores); B > 0.3 is a bead
-#      or rivulet (id (B - 0.3) / 0.7, unused since v14).
-#      Relief texels blend the sweat normal at full strength.
-#   2. albedo under the water film: albedo^(1 + 0.05 wet) * (1 - 0.03 wet) - a few percent darker and a touch richer,
-#      the low-porosity end of the wet-darkening model (skin takes up little water; v1 used 0.25 and looked like stains
-#      on dark skin).
-#   3. running water is glossier than a damp film: where relief is shown the roughness target drops from the game's
-#      max(0.21, droplet.b) towards 0.12.
+# Our changes (our design; wet-surface ideas from Lagarde 2013, "Water drop" series). v15, everything is continuous:
+#   1. streak.b holds the water: 0 .. FILM damp film (gloss only, the skin keeps its pores), FILM .. 1 raised water
+#      (gloss + sweat normal). It fades in over a short level range instead of a yes/no test.
+#   2. tiled droplets.a the same way: 0 .. TBASE film, above it micro beads (gloss + normal).
+#   3. film and raised water share nearly the same roughness, so water differs from the damp skin around it by its shape.
+#      A much smoother spot on duller skin reflects the dark arena and reads as a dark stain (v4-v14).
+#   4. the sweat level is remapped (dry at tip-off, wet after a few minutes). Albedo is not changed.
 import re
 import struct
 import sys
@@ -33,11 +31,10 @@ def one(xs, what):
 
 
 LT, LK, DIAG = 0.18, 8.0, False      # level threshold, ramp, level-band diagnostic
-RIM_SCALE, RIM_DARK, UNDER_DARK = 2.0, 0.0, 0.0     # contact-rim darkening, off since v12: without a glint a darker
-# ring reads as a dried water spot (v10 0.10 + 0.35 rim, v11 0.04 + 0.18 rim)
-GLOSS_RELIEF = 0.09                                    # roughness target on beads / rivulets (v4-v11 0.12, v12 0.06:
-# shimmered when the camera moved)
-# (v10 0.10 + 0.35 rim read as dark lines without highlights)
+FILM, TBASE = 0.45, 0.35             # film / raised water split: sweatgen.py FILM, beadtile.py BASE
+FILM_GLOSS = 0.50                    # gloss weight of a full film (raised water: 1)
+REVEAL = 5.0                         # reveal slope: water fades in over 0.2 of the remapped level
+GLOSS_RELIEF = 0.14                  # roughness target on raised water (film: the game's 0.21)
 
 
 def build(path):
@@ -58,8 +55,6 @@ def build(path):
     R, c3 = re.fullmatch(r'extractvalue %dx\.types\.ResRet\.f32 (%\d+), (\d)', rhs[S3]).groups()
     assert c3 == '3'
     S2 = one(find(r'extractvalue %dx\.types\.ResRet\.f32 ' + re.escape(R) + r', 2'), 'streak.b')
-    S0 = one(find(r'extractvalue %dx\.types\.ResRet\.f32 ' + re.escape(R) + r', 0'), 'streak.r')
-    S1 = one(find(r'extractvalue %dx\.types\.ResRet\.f32 ' + re.escape(R) + r', 1'), 'streak.g')
     Y = one(find(re.escape(f'fsub fast float {f(1.05)}, {X}')), '1.05 - 0.8a')
     C = one(find(r'fcmp fast ogt float (%\d+), ' + re.escape(Y)), 'level > threshold')
     M = one(find(re.escape(f'select i1 {C}, float {S2}, float 0.000000e+00')), 'mask select')
@@ -94,43 +89,31 @@ def build(path):
         f'%ws.lr2 = fadd fast float %ws.lr1, {f(-LT * LK)}',
         f'{LEVEL} = call float @dx.op.unary.f32(i32 7, float %ws.lr2)',
     ])))
-    # v14: no per-player variation. v6-v13 hashed IDX (keep 62 % of the ids, shift the reveal +-0.08), but IDX is the
-    # draw's slot in the per-frame character instance buffer, not a player id: it changes when other characters enter or
-    # leave the view, so orbiting the camera re-rolled every player's streak subset (whole streaks blinking). Players
-    # still differ through their own sweat level (minutes played) and the reveal order.
+    DA, WLR = re.fullmatch(r'fmul fast float (%\d+), (%\d+)', rhs[DROP]).groups()         # droplets.a, level * region
+    if not re.fullmatch(r'extractvalue %dx\.types\.ResRet\.f32 %\d+, 3', rhs[DA]):
+        raise SystemExit(f'droplets.a: {rhs[DA]}')
     edits.append((line(f'{M} = {rhs[M]}'), 'replace', '\n'.join([
-        f'%ws.isr = fcmp fast ogt float {S2}, {f(0.3)}',
-        f'%ws.sh = and i1 {C}, true',
-        f'%ws.st = select i1 %ws.isr, float 1.000000e+00, float {S2}',
-        f'{M} = select i1 %ws.sh, float %ws.st, float 0.000000e+00',
-        f'%ws.rr = and i1 %ws.sh, %ws.isr',
-        f'%ws.s0 = select i1 %ws.rr, float 1.000000e+00, float 0.000000e+00',
-        f'%ws.s = fadd fast float %ws.s0, 0.000000e+00',   # v12: relief at full strength, not scaled by the region mask
-        # contact line: water at a bead / rivulet edge refracts and shadows the skin under it, so the rim reads dark
-        # and the crest bright. The streak slope |RG| is largest at the rim: darkening k = s0 * (0.10 + 0.35 rim)
-        f'%ws.nx0 = fmul fast float {S0}, 2.000000e+00',
-        f'%ws.nx = fadd fast float %ws.nx0, -1.000000e+00',
-        f'%ws.ny0 = fmul fast float {S1}, 2.000000e+00',
-        f'%ws.ny = fadd fast float %ws.ny0, -1.000000e+00',
-        f'%ws.nxx = fmul fast float %ws.nx, %ws.nx',
-        f'%ws.nyy = fmul fast float %ws.ny, %ws.ny',
-        f'%ws.n2 = fadd fast float %ws.nxx, %ws.nyy',
-        f'%ws.n1 = call float @dx.op.unary.f32(i32 24, float %ws.n2)',
-        f'%ws.rim0 = fmul fast float %ws.n1, {f(RIM_SCALE)}',
-        f'%ws.rim = call float @dx.op.unary.f32(i32 7, float %ws.rim0)',
-        f'%ws.rk0 = fmul fast float %ws.rim, {f(RIM_DARK)}',
-        f'%ws.rk1 = fadd fast float %ws.rk0, {f(UNDER_DARK)}',
-        f'%ws.rk = fmul fast float %ws.rk1, %ws.s0',
-        f'%ws.rkm = fsub fast float 1.000000e+00, %ws.rk',
+        f'%ws.v0 = fsub fast float {LEVEL}, {Y}',
+        f'%ws.v1 = fmul fast float %ws.v0, {f(REVEAL)}',
+        f'%ws.rev = call float @dx.op.unary.f32(i32 7, float %ws.v1)',
+        f'%ws.r0 = fadd fast float {S2}, {f(-FILM)}',
+        f'%ws.r1 = fmul fast float %ws.r0, {f(1 / (1 - FILM))}',
+        f'%ws.r2 = call float @dx.op.unary.f32(i32 7, float %ws.r1)',
+        f'{M} = fmul fast float %ws.r2, %ws.rev',                         # raised water: streak normal over the tile
+        f'%ws.g0 = fmul fast float {S2}, {f(FILM_GLOSS / FILM)}',
+        f'%ws.g1 = call float @dx.op.binary.f32(i32 36, float %ws.g0, float {f(FILM_GLOSS)})',
+        f'%ws.g2 = fmul fast float %ws.g1, %ws.rev',
     ])))
-    # v12: the gloss weight wet = max(drop, M * region) * fade drives the roughness blend; on shown relief texels
-    # M * region becomes 1, so beads and rivulets get full gloss wherever they are
-    edits.append((line(f'{F} = {rhs[F]}'), 'replace', '\n'.join([
-        f'%ws.f0 = {rhs[F]}',
-        f'{F} = select i1 %ws.rr, float 1.000000e+00, float %ws.f0',
-    ])))
+    # gloss weight: the map says where the water is, so it is not scaled down by the game's region mask
+    edits.append((line(f'{F} = {rhs[F]}'), 'replace',
+                  f'{F} = call float @dx.op.binary.f32(i32 35, float %ws.g2, float {M})'))
+    # normal weight: raised water and micro beads only, not the film
     edits.append((line(f'{Z} = {rhs[Z]}'), 'replace', '\n'.join([
-        f'%ws.m = call float @dx.op.binary.f32(i32 35, float {DROP}, float %ws.s)',
+        f'%ws.b0 = fadd fast float {DA}, {f(-TBASE)}',
+        f'%ws.b1 = fmul fast float %ws.b0, {f(1 / (1 - TBASE))}',
+        f'%ws.b2 = call float @dx.op.unary.f32(i32 7, float %ws.b1)',
+        f'%ws.b3 = fmul fast float %ws.b2, {WLR}',
+        f'%ws.m = call float @dx.op.binary.f32(i32 35, float %ws.b3, float {M})',
         (f'%ws.w = fmul fast float %ws.m, {FADE}' if FADE else ''),
         f'{Z} = fmul fast float {"%ws.w" if FADE else "%ws.m"}, {K}',
     ])))
@@ -142,11 +125,11 @@ def build(path):
     edits.append((line(f'{FM} = {rhs[FM]}'), 'replace', '\n'.join([
         f'%ws.fm = {rhs[FM]}',
         f'%ws.gd = fsub fast float {f(GLOSS_RELIEF)}, %ws.fm',
-        f'%ws.gm = fmul fast float %ws.gd, %ws.s0',
+        f'%ws.gm = fmul fast float %ws.gd, {M}',
         f'{FM} = fadd fast float %ws.fm, %ws.gm',
     ])))
 
-    # albedo: RT0 .xyz are phis; the normal-path incoming value is the first one
+    # albedo: RT0 .xyz are phis; the normal-path incoming value is the first one (used by the diagnostic only)
     alb = []
     for c in range(3):
         st = [l for l in L if re.search(r'@dx\.op\.storeOutput\.f32\(i32 5, i32 0, i32 0, i8 %d, float (%%\d+)\)' % c, l)]
@@ -158,19 +141,10 @@ def build(path):
     last = max(alb, key=lambda v: defs[v][0])
     if defs[last][0] < defs[W][0]:
         raise SystemExit('albedo defined before the wet weight')
-    ins = [f'%ws.k = fmul fast float {W}, {f(0.03)}',
-           f'%ws.e = fadd fast float %ws.k, 1.000000e+00',
-           f'%ws.dk0 = fmul fast float {W}, {f(-0.015)}',
-           f'%ws.dk1 = fadd fast float %ws.dk0, 1.000000e+00',
-           f'%ws.dk = fmul fast float %ws.dk1, %ws.rkm']
-    for c, v in enumerate(alb):
-        edits.append((line(f'{v} = {rhs[v]}'), 'replace', f'%ws.a{c} = {rhs[v]}'))
-        ins += [f'%ws.m{c} = call float @dx.op.binary.f32(i32 35, float %ws.a{c}, float {f(1e-6)})',
-                f'%ws.l{c} = call float @dx.op.unary.f32(i32 23, float %ws.m{c})',
-                f'%ws.p{c} = fmul fast float %ws.l{c}, %ws.e',
-                f'%ws.x{c} = call float @dx.op.unary.f32(i32 21, float %ws.p{c})',
-                f'{"%ws.y" + str(c) if DIAG else v} = fmul fast float %ws.x{c}, %ws.dk']
+    ins = []
     if DIAG:
+        for c, v in enumerate(alb):
+            edits.append((line(f'{v} = {rhs[v]}'), 'replace', f'%ws.a{c} = {rhs[v]}'))
         # level-band diagnostic: albedo shows the raw game level (blue < .12, cyan < .16, green < .2, yellow < .3,
         # orange < .45, red >= .45), so one screenshot at tip-off and one a minute in give the game's ramp
         bands = [(0.12, (0.05, 0.10, 0.60)), (0.16, (0.05, 0.50, 0.55)), (0.20, (0.08, 0.50, 0.08)),
@@ -182,9 +156,9 @@ def build(path):
             for j in reversed(range(len(bands))):
                 ins.append(f'%ws.dc{c}_{j} = select i1 %ws.db{j}, float {f(bands[j][1][c])}, float {cur}')
                 cur = f'%ws.dc{c}_{j}'
-            ins.append(f'%ws.zero{c} = fmul fast float %ws.y{c}, 0.000000e+00')
+            ins.append(f'%ws.zero{c} = fmul fast float %ws.a{c}, 0.000000e+00')
             ins.append(f'{v} = fadd fast float {cur}, %ws.zero{c}')
-    edits.append((line(f'{last} = {rhs[last]}'), 'after_renamed', '\n'.join(ins)))
+        edits.append((line(f'{last} = {rhs[last]}'), 'after_renamed', '\n'.join(ins)))
     info = dict(level=LEVEL, idx=IDX, streak=R, mask=M, region=REG, drop=DROP, wet=W, fade=FADE, nweight_pre=Z, albedo=alb)
     return edits, info
 

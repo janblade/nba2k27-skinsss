@@ -3,7 +3,8 @@
 #   - face/chest/legs_sweatstreaks (pixel data normally in the shared archive store): text TXTR (the game's fields,
 #     Min/Max updated) + <stem>.dds next to it, the format the user's other mods already load;
 #   - sweat_normal (its .tld lives inside fpglobal, stored unpacked): the .tld is rewritten in place, same size;
-#   - torso_sweatstreaks is left alone (under the jersey; the game's map is empty).
+#   - torso_sweatstreaks (under the jersey, the game's map is empty) gets the plain sheen the arm map has at its edges,
+#     so no line shows where the two meet at the neckline.
 # Output is game-derived: keep it out of repos.
 import io
 import json
@@ -18,8 +19,10 @@ from nba_archive import zipof, tree   # noqa: E402  (game folder: NBA2K27_DIR)
 from bc7m6 import encode_image, mip_chain   # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tldtex import dds_header         # noqa: E402
+from sweatgen import FILM, EDGE       # noqa: E402
 
-STREAKS = ['face', 'chest', 'legs']
+STREAKS = ['face', 'chest', 'legs', 'torso']
+TORSO = (0.5, 0.5, FILM * EDGE, (1.05 - 0.475) / 0.8)     # sweatgen.py's value at an island edge
 
 
 def txtr_text(name, t):
@@ -41,27 +44,6 @@ def bc7_chain(img, mips):
     return b''.join(encode_image(l) for l in mip_chain(img.astype(np.float64), mips))
 
 
-def id_mip_chain(img, mips):
-    # Streak maps: B carries a feature id (> 0.3) and A the reveal order, and the shader makes yes/no decisions on
-    # both (relief or film, which features a player keeps, shown or not). Averaging them in the mips mixes a feature's
-    # id with its dry surroundings, and the decision flips as the camera moves (streaks blink). So the mips keep the
-    # 2x2 maximum of B and A (the feature survives with its own id) and average only the normal (RG).
-    out, cur = [], img.astype(np.float64)
-    for _ in range(mips):
-        out.append(np.clip(np.rint(cur), 0, 255).astype(np.uint8))
-        if cur.shape[0] > 1:
-            h, w = cur.shape[0] // 2, cur.shape[1] // 2
-            q = cur.reshape(h, 2, w, 2, 4)
-            nxt = q.mean((1, 3))
-            nxt[..., 2:] = q[..., 2:].max((1, 3))
-            cur = nxt
-    return out
-
-
-def bc7_id_chain(img, mips):
-    return b''.join(encode_image(l) for l in id_mip_chain(img, mips))
-
-
 def main(gen, out):
     zin = zipof('char/fpglobal.iff')
     names = zin.namelist()
@@ -70,9 +52,12 @@ def main(gen, out):
         n = f'{p}_sweatstreaks'
         t = tree(zin.read(n + '.TXTR'))
         t = t if 'Width' in t else list(t.values())[0]
-        img = np.array(Image.open(os.path.join(gen, p + '.png')).convert('RGBA'))
+        if p == 'torso':
+            img = np.tile(np.rint(np.array(TORSO) * 255).astype(np.uint8), (t['Height'], t['Width'], 1))
+        else:
+            img = np.array(Image.open(os.path.join(gen, p + '.png')).convert('RGBA'))
         assert img.shape[:2] == (t['Height'], t['Width']), (p, img.shape)
-        data = bc7_id_chain(img, t['Mips'])
+        data = bc7_chain(img, t['Mips'])
         assert len(data) == t['PixelDataSize'], (p, len(data), t['PixelDataSize'])
         dds = dds_header(t['Width'], t['Height'], t['Mips'], t['Format']) + data
         dec = np.array(Image.open(io.BytesIO(dds)).convert('RGBA')).astype(np.float64)
