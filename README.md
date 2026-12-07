@@ -57,8 +57,8 @@ To uninstall, delete `OptiScaler\plugins\SkinSSS.asi`, `SkinSSS.ini` and the `Sk
 
 ### fpglobal.iff is optional
 
-`mods\char\fpglobal.iff` only holds the sweat maps. Scattering, skin highlights and skin ambient work the same without it,
-or with another mod's version. To skip it, leave it out when you extract the zip.
+`mods\char\fpglobal.iff` is a copy of the game's file in which we changed only the sweat maps. Scattering, skin highlights
+and skin ambient work the same without it, or with another mod's version. To skip it, leave it out when you extract the zip.
 
 Our head and arms shaders are made for our maps, so with other maps the sweat will look different, probably heavier and
 shinier. To use the game's sweat shading instead, also delete the four files in `OptiScaler\plugins\SkinSSS` that start
