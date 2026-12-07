@@ -24,13 +24,13 @@ All shader changes are our own designs from published techniques. No shader code
 You need NBA 2K27 (Steam, December 2026 update) with OptiScaler installed in the game folder, with its plugins enabled.
 
 1. Close the game.
-2. If you already have `mods\charpglobal.iff` from another mod, back it up: this mod replaces it, and the two can't be
+2. If you already have `mods\char\fpglobal.iff` from another mod, back it up: this mod replaces it, and the two can't be
    combined.
 3. Download `SkinSSS-<version>.zip` from [Releases](https://github.com/janblade/nba2k27-skinsss/releases) and extract it
    into the game folder (the one with `NBA2K27.exe`).
 
 To uninstall, delete `OptiScaler\plugins\SkinSSS.asi`, `SkinSSS.ini` and the `SkinSSS` folder next to them, and
-`mods\charpglobal.iff`.
+`mods\char\fpglobal.iff`.
 
 ## Building from source
 
