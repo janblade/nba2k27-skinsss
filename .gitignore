@@ -1,0 +1,25 @@
+# local notes on both games' internals: not published
+study.md
+HANDOFF.md
+# third-party sources and builds
+_deps/
+# binaries and build output
+*.asi
+*.dll
+*.exe
+*.obj
+*.lib
+*.exp
+*.pdb
+build.log
+__pycache__/
+*.pyc
+# game-derived material never goes in here
+*.dxbc
+*.iff
+*.tld
+*.dds
+*.ll
+# early diagnostic / experiment patches anchored on old game shader IR
+tools/dxa/patches/diag_*.py
+tools/dxa/patches/eaa2_*.py
