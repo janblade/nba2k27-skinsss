@@ -10,7 +10,7 @@ procedurally generated sweat. Shaders are swapped at pipeline creation (D3D12), 
 
 *Offline render, not a game screenshot. Dry skin under one hard side light; only the scattering changes. The right side
 runs the mod's own blur formula over the rendered light, with more samples than the game and a skin-like 4 mm radius.
-The game camera normally leaves this pass off; in game, F6 toggles it. Made with `tools/sweat/scatter_on_off.py`.*
+The game camera normally leaves this pass off; the mod turns it on automatically. Made with `tools/sweat/scatter_on_off.py`.*
 
 **Sweat and highlights**
 
@@ -93,8 +93,9 @@ so they usually work on the recompiled shaders unchanged.
 
 ## Settings
 
-Settings are in the **Skin SSS** card in the OptiScaler menu (Plugins) and in `SkinSSS.ini` next to the plugin. F6
-toggles the scattering. The card switches between our shaders and the game's for A/B comparison.
+Settings are in the **Skin SSS** card in the OptiScaler menu (Plugins) and in `SkinSSS.ini` next to the plugin.
+Everything is on by default; there is nothing to press. F6 is an optional shortcut that switches the scattering off and back
+on, for comparing (`ToggleKey = 0` in the ini disables it). The card switches between our shaders and the game's for A/B comparison.
 
 ## Repository layout
 
