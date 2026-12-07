@@ -26,3 +26,5 @@ tools/dxa/patches/eaa2_*.py
 # build output and work dirs (game-derived)
 out/
 _work/
+# release packaging
+dist/

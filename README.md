@@ -14,15 +14,28 @@ procedurally generated sweat. Shaders are swapped at pipeline creation (D3D12), 
 | Skin lighting | Two-lobe GGX skin specular (after Jimenez et al. / d'Eon & Luebke) in the deferred skin-tile lighting compute shaders |
 | Skin ambient | Separate ambient term so shadowed skin keeps its warmth |
 | Replay quality | The game-camera head and arms shaders are swapped for the replay-quality variants |
-| Wet skin | Damp film (gloss only) vs. beads and rivulets (relief + gloss), slight darkening under water and at the contact line, per-player variation from a hash of the character instance, and a remap of the game's sweat level so players start dry and sweat up during play |
-| Sweat maps | Generated, not painted: gravity flow over the mesh UVs; beads nucleate, pin, run, meander, sweep up other beads, leave residue and pool at the end of the trail. Plus a tiled micro-bead map |
+| Wet skin | A damp film (gloss only, the skin keeps its pores) and raised water (relief + gloss), both continuous, so nothing pops or blinks as the camera moves. The game's sweat level is remapped: dry at tip-off, streaks after a few minutes of play |
+| Sweat maps | Generated, not painted: a soft sheen where players sweat, thin rivulets that follow gravity over the body mesh, meander, taper and keep clear of each other, and beads on the forehead and upper lip. Plus a tiled micro-bead map |
 
 All shader changes are our own designs from published techniques. No shader code from other games is used.
 
-## Building
+## Install
+
+You need NBA 2K27 (Steam, December 2026 update) with OptiScaler installed in the game folder, with its plugins enabled.
+
+1. Close the game.
+2. If you already have `mods\charpglobal.iff` from another mod, back it up: this mod replaces it, and the two can't be
+   combined.
+3. Download `SkinSSS-<version>.zip` from [Releases](https://github.com/janblade/nba2k27-skinsss/releases) and extract it
+   into the game folder (the one with `NBA2K27.exe`).
+
+To uninstall, delete `OptiScaler\plugins\SkinSSS.asi`, `SkinSSS.ini` and the `SkinSSS` folder next to them, and
+`mods\charpglobal.iff`.
+
+## Building from source
 
 The repo contains no game files. The build reads the shaders, meshes and textures it needs from **your own** NBA 2K27
-install and writes the result to `out\`. Don't share `out\`: it is derived from the game.
+install and writes the result to `out\`, which is derived from the game and stays out of git.
 
 ### Requirements
 
@@ -67,7 +80,7 @@ toggles the scattering. The card switches between our shaders and the game's for
 
 ## Repository layout
 
-- `build.ps1`, `install.ps1`: build everything and install it.
+- `build.ps1`, `install.ps1`: build everything and install it. `release.ps1` packs the release zip.
 - `tools/skinsss/`: the plugin (`SkinSSS.cpp`), its settings and its build script.
 - `tools/build/`: the shader and sweat build drivers and the per-build shader targets.
 - `tools/dxa/`: DXIL IR patching (`patch_ir.py`) and the patch generators (`patches/`). `build_dxa.ps1` builds the
@@ -81,12 +94,13 @@ toggles the scattering. The card switches between our shaders and the game's for
 
 ## License
 
-MIT, see [LICENSE](LICENSE). It covers the code in this repository only, not anything from the game.
+MIT, see [LICENSE](LICENSE). It covers the code in this repository only, not anything from the game. The release's
+`.mod.dxbc` shaders and `fpglobal.iff` are modified game files; their original content belongs to its owners.
 
 Third party:
 - `tools/skinsss/sdk/`: OptiScaler plugin SDK header, MIT (see its LICENSE).
-- Fetched at build time and not included: Microsoft Detours (MIT), DirectX Shader Compiler (University of
-  Illinois/NCSA).
+- Microsoft Detours (MIT) and DirectX Shader Compiler (University of Illinois/NCSA): fetched at build time.
+  Detours is linked into the released plugin.
 
 References: Burley, "Extending the Disney BRDF to a BSDF with Integrated Subsurface Scattering" (2015); Jimenez et al.,
 "Separable Subsurface Scattering" (2015); d'Eon & Luebke, "Advanced Techniques for Realistic Real-Time Skin
