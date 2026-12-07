@@ -5,8 +5,7 @@
 #   nweight = saturate(1.75 * wet)                                          (sweat-normal blend weight)
 # Our changes (our design; wet-surface ideas from Lagarde 2013, "Water drop" series):
 #   1. relief and gloss are separated: B <= 0.3 is damp film (gloss only, the skin keeps its pores); B > 0.3 is a bead
-#      or rivulet whose id is (B - 0.3) / 0.7. Each player (hash of the character instance index) keeps a different
-#      62 % of the ids and starts sweating up to 0.08 earlier or later, so players do not share one pattern.
+#      or rivulet (id (B - 0.3) / 0.7, unused since v14).
 #      Relief texels blend the sweat normal at full strength.
 #   2. albedo under the water film: albedo^(1 + 0.05 wet) * (1 - 0.03 wet) - a few percent darker and a touch richer,
 #      the low-porosity end of the wet-darkening model (skin takes up little water; v1 used 0.25 and looked like stains
@@ -95,29 +94,13 @@ def build(path):
         f'%ws.lr2 = fadd fast float %ws.lr1, {f(-LT * LK)}',
         f'{LEVEL} = call float @dx.op.unary.f32(i32 7, float %ws.lr2)',
     ])))
-    # per player (instance index hash): sweat starts a little earlier / later, and a different subset of beads and
-    # rivulets is kept (their id is in B: 0.3 + 0.7 id); film texels (B <= 0.3) are always kept
-    edits.append((line(f'{C} = {rhs[C]}'), 'replace', '\n'.join([
-        f'%ws.h0 = mul i32 {IDX}, -1640531535',
-        f'%ws.h1 = lshr i32 %ws.h0, 16',
-        f'%ws.h2 = and i32 %ws.h0, 65535',
-        f'%ws.h1f = uitofp i32 %ws.h1 to float',
-        f'%ws.h2f = uitofp i32 %ws.h2 to float',
-        f'%ws.ha = fmul fast float %ws.h1f, {f(1 / 65536)}',
-        f'%ws.hb = fmul fast float %ws.h2f, {f(0.16 / 65536)}',
-        f'%ws.lv = fadd fast float {LEVEL}, %ws.hb',
-        f'%ws.lv2 = fadd fast float %ws.lv, {f(-0.08)}',
-        f'{C} = fcmp fast ogt float %ws.lv2, {Y}',
-    ])))
+    # v14: no per-player variation. v6-v13 hashed IDX (keep 62 % of the ids, shift the reveal +-0.08), but IDX is the
+    # draw's slot in the per-frame character instance buffer, not a player id: it changes when other characters enter or
+    # leave the view, so orbiting the camera re-rolled every player's streak subset (whole streaks blinking). Players
+    # still differ through their own sweat level (minutes played) and the reveal order.
     edits.append((line(f'{M} = {rhs[M]}'), 'replace', '\n'.join([
         f'%ws.isr = fcmp fast ogt float {S2}, {f(0.3)}',
-        f'%ws.id0 = fadd fast float {S2}, {f(-0.3)}',
-        f'%ws.id = fmul fast float %ws.id0, {f(1 / 0.7)}',
-        f'%ws.g0 = fadd fast float %ws.id, %ws.ha',
-        f'%ws.g = call float @dx.op.unary.f32(i32 22, float %ws.g0)',
-        f'%ws.keep = fcmp fast olt float %ws.g, {f(0.62)}',
-        f'%ws.ok = select i1 %ws.isr, i1 %ws.keep, i1 true',
-        f'%ws.sh = and i1 {C}, %ws.ok',
+        f'%ws.sh = and i1 {C}, true',
         f'%ws.st = select i1 %ws.isr, float 1.000000e+00, float {S2}',
         f'{M} = select i1 %ws.sh, float %ws.st, float 0.000000e+00',
         f'%ws.rr = and i1 %ws.sh, %ws.isr',
