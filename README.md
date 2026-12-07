@@ -43,8 +43,8 @@ All shader changes are our own designs from published techniques. No shader code
    OptiScaler build this mod is made and tested with.
 2. In `OptiScaler.ini`, under `[Plugins]`, set `LoadAsiPlugins=true`. It is off by default, and the mod doesn't load
    without it.
-3. Close the game. If you already have `mods\char\fpglobal.iff` from another mod, back it up: this mod replaces it, and
-   the two can't be combined.
+3. Close the game. If you already have `mods\char\fpglobal.iff` from another mod, back it up: the zip contains our own,
+   which is [optional](#fpglobaliff-is-optional).
 4. Download the latest `SkinSSS-<version>.zip` from
    [Releases](https://github.com/janblade/nba2k27-skinsss/releases) and extract it into the game folder (the one with
    `NBA2K27.exe`).
@@ -54,6 +54,16 @@ over the old one; keep a copy of `SkinSSS.ini` first if you changed settings.
 
 To uninstall, delete `OptiScaler\plugins\SkinSSS.asi`, `SkinSSS.ini` and the `SkinSSS` folder next to them, and
 `mods\char\fpglobal.iff`.
+
+### fpglobal.iff is optional
+
+`mods\char\fpglobal.iff` only holds the sweat maps. Scattering, skin highlights and skin ambient work the same without it,
+or with another mod's version. To skip it, leave it out when you extract the zip.
+
+Our head and arms shaders are made for our maps, so with other maps the sweat will look different, probably heavier and
+shinier. To use the game's sweat shading instead, also delete the four files in `OptiScaler\plugins\SkinSSS` that start
+with `1dfb2a7c`, `ba7a56a5`, `d2a73c1c` and `ff395d87`. The game camera then also goes back to its own head and arms shaders
+instead of the replay-quality ones.
 
 ## Game versions
 
