@@ -4,6 +4,16 @@ An [OptiScaler](https://github.com/optiscaler/OptiScaler) ASI plugin and toolcha
 skin shading with our own: subsurface scattering, a dual-lobe skin highlight, skin ambient, and wet skin with
 procedurally generated sweat. Shaders are swapped at pipeline creation (D3D12), so the game's files are not modified.
 
+**Subsurface scattering**
+
+![Scattering off and on](docs/scattering_off_on.jpg)
+
+*Offline render, not a game screenshot. Dry skin under one hard side light; only the scattering changes. The right side
+runs the mod's own blur formula over the rendered light, with more samples than the game and a skin-like 4 mm radius.
+The game camera normally leaves this pass off; in game, F6 toggles it. Made with `tools/sweat/scatter_on_off.py`.*
+
+**Sweat and highlights**
+
 ![Shoulder, before and after](docs/before_after_shoulder.jpg)
 ![Forehead, before and after](docs/before_after_forehead.jpg)
 
