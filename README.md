@@ -4,6 +4,14 @@ An [OptiScaler](https://github.com/optiscaler/OptiScaler) ASI plugin and toolcha
 skin shading with our own: subsurface scattering, a dual-lobe skin highlight, skin ambient, and wet skin with
 procedurally generated sweat. Shaders are swapped at pipeline creation (D3D12), so the game's files are not modified.
 
+![Shoulder, before and after](docs/before_after_shoulder.jpg)
+![Forehead, before and after](docs/before_after_forehead.jpg)
+
+*Offline Blender renders that approximate the game's shading, not game screenshots. Both sides use the same body, lights,
+camera and in-game sweat level (0.26, a few minutes into a match). Before: the game's own sweat maps and blend, without
+scattering, as in the game camera. After: this mod's sweat maps, highlights and scattering. Made with
+`tools/sweat/before_after.py`.*
+
 **Offline only.** Use it in offline modes. Never use it online or alongside anti-cheat-protected modes.
 
 ## What it does
