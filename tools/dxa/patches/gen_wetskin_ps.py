@@ -36,7 +36,8 @@ def one(xs, what):
 LT, LK, DIAG = 0.18, 8.0, False      # level threshold, ramp, level-band diagnostic
 RIM_SCALE, RIM_DARK, UNDER_DARK = 2.0, 0.0, 0.0     # contact-rim darkening, off since v12: without a glint a darker
 # ring reads as a dried water spot (v10 0.10 + 0.35 rim, v11 0.04 + 0.18 rim)
-GLOSS_RELIEF = 0.06                                    # roughness target on beads / rivulets (v4-v11: 0.12)
+GLOSS_RELIEF = 0.09                                    # roughness target on beads / rivulets (v4-v11 0.12, v12 0.06:
+# shimmered when the camera moved)
 # (v10 0.10 + 0.35 rim read as dark lines without highlights)
 
 

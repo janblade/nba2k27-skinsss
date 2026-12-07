@@ -41,6 +41,27 @@ def bc7_chain(img, mips):
     return b''.join(encode_image(l) for l in mip_chain(img.astype(np.float64), mips))
 
 
+def id_mip_chain(img, mips):
+    # Streak maps: B carries a feature id (> 0.3) and A the reveal order, and the shader makes yes/no decisions on
+    # both (relief or film, which features a player keeps, shown or not). Averaging them in the mips mixes a feature's
+    # id with its dry surroundings, and the decision flips as the camera moves (streaks blink). So the mips keep the
+    # 2x2 maximum of B and A (the feature survives with its own id) and average only the normal (RG).
+    out, cur = [], img.astype(np.float64)
+    for _ in range(mips):
+        out.append(np.clip(np.rint(cur), 0, 255).astype(np.uint8))
+        if cur.shape[0] > 1:
+            h, w = cur.shape[0] // 2, cur.shape[1] // 2
+            q = cur.reshape(h, 2, w, 2, 4)
+            nxt = q.mean((1, 3))
+            nxt[..., 2:] = q[..., 2:].max((1, 3))
+            cur = nxt
+    return out
+
+
+def bc7_id_chain(img, mips):
+    return b''.join(encode_image(l) for l in id_mip_chain(img, mips))
+
+
 def main(gen, out):
     zin = zipof('char/fpglobal.iff')
     names = zin.namelist()
@@ -51,7 +72,7 @@ def main(gen, out):
         t = t if 'Width' in t else list(t.values())[0]
         img = np.array(Image.open(os.path.join(gen, p + '.png')).convert('RGBA'))
         assert img.shape[:2] == (t['Height'], t['Width']), (p, img.shape)
-        data = bc7_chain(img, t['Mips'])
+        data = bc7_id_chain(img, t['Mips'])
         assert len(data) == t['PixelDataSize'], (p, len(data), t['PixelDataSize'])
         dds = dds_header(t['Width'], t['Height'], t['Mips'], t['Format']) + data
         dec = np.array(Image.open(io.BytesIO(dds)).convert('RGBA')).astype(np.float64)
