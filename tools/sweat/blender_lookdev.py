@@ -137,13 +137,13 @@ def material(map_path):
         raised = mul(op('GREATER_THAN', sb, 0.3), rev)
         film, bead, target = mul(mul(sb, rev), REGION), ta, 0.09
     else:
-        rev = mul(past, 5.0, True)
+        rev = mul(past, 8.0, True)
         raised = mul(mul(op('SUBTRACT', sb, 0.45), 1 / 0.55, True), rev)
-        film = mul(op('MINIMUM', mul(sb, 0.5 / 0.45), 0.5), rev)
-        bead, target = mul(op('SUBTRACT', ta, 0.35), 1 / 0.65, True), 0.14
+        film = mul(op('MINIMUM', mul(sb, 0.38 / 0.45), 0.38), rev)
+        bead, target = mul(op('SUBTRACT', ta, 0.15), 1 / 0.85, True), 0.10
     wet = op('MAXIMUM', op('MAXIMUM', film, raised), mul(ta, level * REGION))
     nw = mul(op('MAXIMUM', raised, mul(bead, level * REGION)), 1.5, True)
-    nx, ny = (mul(lerp(t, mul(s_, level), raised), nw) for t, s_ in ((tx, sx), (ty, sy)))
+    nx, ny = (mul(lerp(t, mul(s_, level if old else 1.0), raised), nw) for t, s_ in ((tx, sx), (ty, sy)))
     comb = N.new('ShaderNodeCombineColor')
     Lk.new(op('ADD', mul(nx, 0.5), 0.5), comb.inputs[0])
     Lk.new(op('ADD', mul(ny, 0.5), 0.5), comb.inputs[1])

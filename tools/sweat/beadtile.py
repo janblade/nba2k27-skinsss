@@ -14,7 +14,7 @@ from npimg import gauss
 N, SS = 128, 4
 MM = SS / 0.28                      # fine texels per mm
 THETA = np.radians(50.0)
-BASE = 0.35
+BASE = 0.15
 
 
 def main(out, seed=7):
@@ -49,7 +49,7 @@ def main(out, seed=7):
     nx = -down((np.roll(Hs, -1, 1) - np.roll(Hs, 1, 1)) * 0.5)
     ny = down((np.roll(Hs, -1, 0) - np.roll(Hs, 1, 0)) * 0.5)
     nz = np.sqrt(1 + nx * nx + ny * ny)
-    img = np.stack([nx / nz * 0.5 + 0.5, ny / nz * 0.5 + 0.5, np.zeros((N, N)), BASE + (0.85 - BASE) * bead], -1)
+    img = np.stack([nx / nz * 0.5 + 0.5, ny / nz * 0.5 + 0.5, np.zeros((N, N)), BASE + (0.70 - BASE) * bead], -1)
     Image.fromarray(np.clip(np.rint(img * 255), 0, 255).astype(np.uint8)).save(out)
     print('beads', n, 'coverage %.3f' % bead.mean())
 

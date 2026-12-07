@@ -19,10 +19,10 @@ from nba_archive import zipof, tree   # noqa: E402  (game folder: NBA2K27_DIR)
 from bc7m6 import encode_image, mip_chain   # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tldtex import dds_header         # noqa: E402
-from sweatgen import FILM, EDGE       # noqa: E402
+from sweatgen import FILM, EDGE, T_DRY       # noqa: E402
 
 STREAKS = ['face', 'chest', 'legs', 'torso']
-TORSO = (0.5, 0.5, FILM * EDGE, (1.05 - 0.70) / 0.8)     # sweatgen.py's value at an island edge
+TORSO = (0.5, 0.5, FILM * EDGE, (1.05 - T_DRY) / 0.8)     # sweatgen.py's value at an island edge
 
 
 def txtr_text(name, t):

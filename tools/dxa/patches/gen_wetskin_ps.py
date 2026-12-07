@@ -31,10 +31,10 @@ def one(xs, what):
 
 
 LT, LK, DIAG = 0.18, 8.0, False      # level threshold, ramp, level-band diagnostic
-FILM, TBASE = 0.45, 0.35             # film / raised water split: sweatgen.py FILM, beadtile.py BASE
-FILM_GLOSS = 0.50                    # gloss weight of a full film (raised water: 1)
-REVEAL = 5.0                         # reveal slope: water fades in over 0.2 of the remapped level
-GLOSS_RELIEF = 0.14                  # roughness target on raised water (film: the game's 0.21)
+FILM, TBASE = 0.45, 0.15             # film / raised water split: sweatgen.py FILM, beadtile.py BASE
+FILM_GLOSS = 0.38                    # gloss weight of a full film (raised water: 1)
+REVEAL = 8.0                         # reveal slope: water fades in over 0.12 of the remapped level
+GLOSS_RELIEF = 0.10                  # roughness target on raised water (film: the game's 0.21)
 
 
 def build(path):
@@ -104,6 +104,15 @@ def build(path):
         f'%ws.g1 = call float @dx.op.binary.f32(i32 36, float %ws.g0, float {f(FILM_GLOSS)})',
         f'%ws.g2 = fmul fast float %ws.g1, %ws.rev',
     ])))
+    # streak normal at full height: the game scales it by the sweat level, which halves it for most of a match (the
+    # reveal already fades the water in)
+    for ch in (0, 1):
+        S = one(find(r'extractvalue %dx\.types\.ResRet\.f32 ' + re.escape(R) + f', {ch}'), f'streak.{ch}')
+        S = one(find(r'fmul fast float ' + re.escape(S) + r', 2\.000000e\+00'), f'streak.{ch} * 2')
+        S = one(find(r'fadd fast float ' + re.escape(S) + r', -1\.000000e\+00'), f'streak.{ch} * 2 - 1')
+        N = one([k for k, v in rhs.items() if re.fullmatch(r'fmul fast float %\d+, %\d+', v)
+                 and S in v.replace(',', '').split() and v.split()[3].strip(',') != v.split()[4]], f'streak.{ch} * level')
+        edits.append((line(f'{N} = {rhs[N]}'), 'replace', f'{N} = fadd fast float {S}, 0.000000e+00'))
     # gloss weight: the map says where the water is, so it is not scaled down by the game's region mask
     edits.append((line(f'{F} = {rhs[F]}'), 'replace',
                   f'{F} = call float @dx.op.binary.f32(i32 35, float %ws.g2, float {M})'))
