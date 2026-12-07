@@ -22,9 +22,9 @@ SS = 4                              # rivulets and beads are drawn at SS x SS pe
 FILM = 0.45
 EDGE = 0.6                          # sheen at the UV island edges
 PARTS = {   # texels per cm; sheen blur cm; rivulets per cm2 of sweaty skin, half-width mm, length cm; beads per cm2
-    'face':  dict(tpc=22.5, blur=1.1, riv=0.12, w=(0.45, 0.80), len=(1.5, 5.0), beads=20.0),
-    'chest': dict(tpc=9.4,  blur=2.2, riv=0.035, w=(1.00, 1.60), len=(3.0, 11.0), beads=0.0),
-    'legs':  dict(tpc=11.3, blur=2.2, riv=0.030, w=(0.90, 1.45), len=(3.0, 12.0), beads=0.0),
+    'face':  dict(tpc=22.5, blur=1.1, riv=0.12, w=(0.45, 0.80), len=(1.5, 5.0), beads=20.0, gap=5),
+    'chest': dict(tpc=9.4,  blur=2.2, riv=0.035, w=(1.00, 1.60), len=(3.0, 11.0), beads=0.0, gap=12),
+    'legs':  dict(tpc=11.3, blur=2.2, riv=0.030, w=(0.90, 1.45), len=(3.0, 12.0), beads=0.0, gap=12),
 }
 THETA = np.radians(62.0)            # cap angle as drawn; averaged down to the map it is about 35 deg at the rim
 
@@ -97,7 +97,7 @@ def main(part, guide_png, flow_npy, out_png, seed=1):
     nriv = int(P['riv'] * site.sum() / tpc ** 2 + 0.5)
     drawn = 0
     trail = np.zeros((SIZE, SIZE), bool)
-    for _ in range(nriv * 8):
+    for _ in range(nriv * 40):
         if drawn >= nriv:
             break
         x, y = pick(site)
@@ -107,7 +107,7 @@ def main(part, guide_png, flow_npy, out_png, seed=1):
         while len(pts) * step < L:
             i, j = int(y), int(x)
             if not (0 <= i < SIZE and 0 <= j < SIZE) or not cov[i, j] or slope[i, j] < 0.12 or trail[i, j]:
-                break                                       # off the skin, flat, or it joined an older rivulet
+                break                                       # off the skin, flat, or too close to another rivulet
             u = len(pts) * step / (7 * mm)                  # meander: a new heading about every 7 mm
             b = int(u) % 63
             ang = 0.28 * (bend[b] + (bend[b + 1] - bend[b]) * smooth(u - int(u)))
@@ -126,8 +126,9 @@ def main(part, guide_png, flow_npy, out_png, seed=1):
             w = w0 * wob[m] * smooth(f / 0.25) ** 0.5 * smooth((1 - f) / 0.12) ** 0.5
             if w * SS > 0.8:
                 stamp(H, T, px * SS, py * SS, w * SS, t0 + 0.22 * f)
-        for px, py in pts[:-1]:
-            trail[min(int(py), SIZE - 1), min(int(px), SIZE - 1)] = True
+        g = int(P['gap'] * mm)                              # keep the next rivulets clear of this one: no overlaps
+        for px, py in pts[::4]:
+            trail[max(int(py) - g, 0):int(py) + g + 1, max(int(px) - g, 0):int(px) + g + 1] = True
 
     nb = int(P['beads'] * bead_site.sum() / tpc ** 2)
     for _ in range(nb):
