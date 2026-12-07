@@ -13,10 +13,8 @@ import zipfile
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, r'D:/DEV/OptiScaler-NR/_re-evidence/2026-11-11-nba2k27-face-tool')
-if os.environ.get('K2DIR'):        # a k2.py pointing at another game install (e.g. after an update)
-    sys.path.insert(0, os.environ['K2DIR'])
-from k2 import zipof, tree            # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'common'))
+from nba_archive import zipof, tree   # noqa: E402  (game folder: NBA2K27_DIR)
 from bc7m6 import encode_image, mip_chain   # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tldtex import dds_header         # noqa: E402

@@ -23,3 +23,6 @@ __pycache__/
 # early diagnostic / experiment patches anchored on old game shader IR
 tools/dxa/patches/diag_*.py
 tools/dxa/patches/eaa2_*.py
+# build output and work dirs (game-derived)
+out/
+_work/

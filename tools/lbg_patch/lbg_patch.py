@@ -18,9 +18,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))                     # _skin-sss
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'dxa'))
 import patch_ir                                                     # noqa: E402
 
-GAME = r'J:\Games\NBA 2K27'
+GAME = os.environ.get('NBA2K27_DIR', r'C:/Program Files (x86)/Steam/steamapps/common/NBA 2K27')
 MODS_IFF = os.path.join(GAME, 'mods', 'localbuildglobal.iff')
-WORK = r'H:\Temp\skin-sss\lbg_patch'
+WORK = os.environ.get('SKINSSS_WORK', os.path.join(ROOT, '_work', 'lbg_patch'))
 OUT_DEFAULT = os.path.join(WORK, 'out', 'localbuildglobal.iff')
 BACKUPS = os.path.join(WORK, 'backup')
 DXA_BIN = os.path.join(ROOT, '_deps', 'dxc-build', 'bin')         # dxa.exe + dxcompiler.dll + dxil.dll

@@ -2,10 +2,10 @@
 # Decodes a small unpacked BC1 texture ("TLD " + 28 bytes + mip chain, optionally 2K-twiddled) to PNG (mip 0) and
 # .npy (float RGB, sRGB-encoded values as stored). Game-derived output: keep out of repos.
 import json, os, sys, zipfile
-sys.path.insert(0, r'D:/DEV/OptiScaler-NR/_re-evidence/2026-11-11-nba2k27-face-tool')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'common'))
 import numpy as np
 from PIL import Image
-from k2 import tree
+from nba_archive import tree
 
 zp, name, out = sys.argv[1:4]
 os.makedirs(out, exist_ok=True)

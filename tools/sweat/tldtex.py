@@ -4,8 +4,9 @@ import ctypes
 import struct
 import sys
 
-sys.path.insert(0, r'D:/DEV/OptiScaler-NR/_re-evidence/2026-11-11-nba2k27-face-tool')
-from k2 import G, _f  # noqa: E402
+import os  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'common'))
+from nba_archive import G, _f  # noqa: E402
 
 _rt = ctypes.WinDLL(G + 'data/oodle/oo2texrt_9_win64.dll')
 SINT = ctypes.c_ssize_t
@@ -30,11 +31,20 @@ def dds_header(W, H, M, fmt):
     return bytes(hdr)
 
 
-def decode(t, tld):
+def decode(t, tld, mip0=None):
+    """TXTR dict + .tld bytes (+ the separate .mip0 bytes when mip 0 is stored outside the .tld) -> DDS bytes."""
     segs = t.get('Segments') or [{'FileOffset': 32, 'FileSize': len(tld) - 32, 'MemorySize': t['PixelDataSize']}]
+    m0segs = [s for s in segs if 'MinMip' not in s]
+    m0base = min(s['FileOffset'] for s in m0segs) if (m0segs and mip0 is not None) else None
     mem = bytearray(t['PixelDataSize'])
+    skip0 = bool(m0segs) and mip0 is None and t.get('Segments') and any(s['FileOffset'] + s['FileSize'] > len(tld) for s in m0segs)
     for s in segs:
-        src = tld[s['FileOffset']:s['FileOffset'] + s['FileSize']]
+        if skip0 and 'MinMip' not in s:
+            continue                      # mip 0 lives in a .mip0 we don't have: decode from mip 1 down
+        if 'MinMip' not in s and m0base is not None:
+            src = mip0[s['FileOffset'] - m0base:s['FileOffset'] - m0base + s['FileSize']]
+        else:
+            src = tld[s['FileOffset']:s['FileOffset'] + s['FileSize']]
         n = s['MemorySize']
         inf = s.get('InflatedSize', n)
         if s['FileSize'] == inf:
@@ -58,4 +68,19 @@ def decode(t, tld):
             dec = lz
         o = s.get('MemoryOffset', 0)
         mem[o:o + n] = dec
-    return dds_header(t['Width'], t['Height'], t['Mips'], t['Format']) + bytes(mem)
+    W, H, M = t['Width'], t['Height'], t['Mips']
+    if t.get('Twiddled'):      # byte planes per 8-byte unit, per mip
+        import numpy as np
+        bb = {'BC7_UNORM': 16, 'BC5_UNORM': 16, 'BC1_UNORM': 8}[t['Format']]
+        out, off = bytearray(), 0
+        for m in range(M):
+            nbk = max(1, (max(1, W >> m) + 3) // 4) * max(1, (max(1, H >> m) + 3) // 4)
+            lv = np.frombuffer(bytes(mem[off:off + nbk * bb]), np.uint8)
+            off += nbk * bb
+            out += np.concatenate([lv[k * nbk * 4:(k + 1) * nbk * 4].reshape(nbk, 4) for k in range(bb // 4)], 1).tobytes()
+        mem = out
+    if skip0:
+        bb = {'BC7_UNORM': 16, 'BC5_UNORM': 16, 'BC1_UNORM': 8}[t['Format']]
+        n0 = ((W + 3) // 4) * ((H + 3) // 4) * bb
+        return dds_header(max(1, W // 2), max(1, H // 2), M - 1, t['Format']) + bytes(mem[n0:])
+    return dds_header(W, H, M, t['Format']) + bytes(mem)
