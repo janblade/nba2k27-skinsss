@@ -112,9 +112,28 @@ generators find their anchors by data flow, so they usually work on the recompil
 
 ## Settings
 
-Settings are in the **Skin SSS** card in the OptiScaler menu (Plugins) and in `SkinSSS.ini` next to the plugin.
-Everything is on by default; there is nothing to press. F6 is an optional shortcut that switches the scattering off and back
-on, for comparing (`ToggleKey = 0` in the ini disables it). The card switches between our shaders and the game's for A/B comparison.
+Everything is on by default; there is nothing to press. To adjust the look, open the OptiScaler menu in the game (Insert by
+default), go to **Plugins** and open the **Skin SSS** card:
+
+![The Skin SSS card on the Plugins page of the OptiScaler menu](docs/settings_card.png)
+
+| Setting | What it does | Release value |
+|---|---|---|
+| Screen-space skin scattering | Scattering on or off | On |
+| Scatter distance | How far light spreads under the skin. Higher = softer | 1.63 |
+| Strength | How much of the scattered light is used | 1.00 |
+| Green / Blue spread | Colour of the shadow edges. Lower green = redder | 0.40 / 0.20 |
+| Pre/post albedo mix | 1 keeps pores, freckles and stubble sharp | 1.00 |
+| Eye caustics | Light focused through the eye | 2.00 |
+| Samples | Higher = smoother, costs GPU time | 24 |
+| Skin shader | **Ours** or the **Game shader**, to compare live | Ours |
+
+Changes show right away. Press **Save** to keep them for the next launch; they go in `SkinSSS.ini` next to the plugin.
+**Game look** sets distance, strength and colour to the game's values. **Plugin defaults** is a much stronger look
+(distance 5.7, strength 1.89), not the release values above.
+
+F6 is an optional shortcut that switches the scattering off and back on, for comparing (`ToggleKey = 0` in the ini
+disables it).
 
 ## Repository layout
 
