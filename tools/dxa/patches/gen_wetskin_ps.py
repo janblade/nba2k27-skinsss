@@ -34,7 +34,9 @@ def one(xs, what):
 
 
 LT, LK, DIAG = 0.18, 8.0, False      # level threshold, ramp, level-band diagnostic
-RIM_SCALE, RIM_DARK, UNDER_DARK = 2.0, 0.18, 0.04   # rim = saturate(2 |slope|); albedo *= 1 - (0.04 + 0.18 rim) on relief
+RIM_SCALE, RIM_DARK, UNDER_DARK = 2.0, 0.0, 0.0     # contact-rim darkening, off since v12: without a glint a darker
+# ring reads as a dried water spot (v10 0.10 + 0.35 rim, v11 0.04 + 0.18 rim)
+GLOSS_RELIEF = 0.06                                    # roughness target on beads / rivulets (v4-v11: 0.12)
 # (v10 0.10 + 0.35 rim read as dark lines without highlights)
 
 
@@ -119,7 +121,7 @@ def build(path):
         f'{M} = select i1 %ws.sh, float %ws.st, float 0.000000e+00',
         f'%ws.rr = and i1 %ws.sh, %ws.isr',
         f'%ws.s0 = select i1 %ws.rr, float 1.000000e+00, float 0.000000e+00',
-        f'%ws.s = fmul fast float %ws.s0, {REG}',
+        f'%ws.s = fadd fast float %ws.s0, 0.000000e+00',   # v12: relief at full strength, not scaled by the region mask
         # contact line: water at a bead / rivulet edge refracts and shadows the skin under it, so the rim reads dark
         # and the crest bright. The streak slope |RG| is largest at the rim: darkening k = s0 * (0.10 + 0.35 rim)
         f'%ws.nx0 = fmul fast float {S0}, 2.000000e+00',
@@ -137,6 +139,12 @@ def build(path):
         f'%ws.rk = fmul fast float %ws.rk1, %ws.s0',
         f'%ws.rkm = fsub fast float 1.000000e+00, %ws.rk',
     ])))
+    # v12: the gloss weight wet = max(drop, M * region) * fade drives the roughness blend; on shown relief texels
+    # M * region becomes 1, so beads and rivulets get full gloss wherever they are
+    edits.append((line(f'{F} = {rhs[F]}'), 'replace', '\n'.join([
+        f'%ws.f0 = {rhs[F]}',
+        f'{F} = select i1 %ws.rr, float 1.000000e+00, float %ws.f0',
+    ])))
     edits.append((line(f'{Z} = {rhs[Z]}'), 'replace', '\n'.join([
         f'%ws.m = call float @dx.op.binary.f32(i32 35, float {DROP}, float %ws.s)',
         (f'%ws.w = fmul fast float %ws.m, {FADE}' if FADE else ''),
@@ -149,7 +157,7 @@ def build(path):
         raise SystemExit('gloss target before the streak mask')
     edits.append((line(f'{FM} = {rhs[FM]}'), 'replace', '\n'.join([
         f'%ws.fm = {rhs[FM]}',
-        f'%ws.gd = fsub fast float {f(0.12)}, %ws.fm',
+        f'%ws.gd = fsub fast float {f(GLOSS_RELIEF)}, %ws.fm',
         f'%ws.gm = fmul fast float %ws.gd, %ws.s0',
         f'{FM} = fadd fast float %ws.fm, %ws.gm',
     ])))
@@ -166,9 +174,9 @@ def build(path):
     last = max(alb, key=lambda v: defs[v][0])
     if defs[last][0] < defs[W][0]:
         raise SystemExit('albedo defined before the wet weight')
-    ins = [f'%ws.k = fmul fast float {W}, {f(0.05)}',
+    ins = [f'%ws.k = fmul fast float {W}, {f(0.03)}',
            f'%ws.e = fadd fast float %ws.k, 1.000000e+00',
-           f'%ws.dk0 = fmul fast float {W}, {f(-0.03)}',
+           f'%ws.dk0 = fmul fast float {W}, {f(-0.015)}',
            f'%ws.dk1 = fadd fast float %ws.dk0, 1.000000e+00',
            f'%ws.dk = fmul fast float %ws.dk1, %ws.rkm']
     for c, v in enumerate(alb):
