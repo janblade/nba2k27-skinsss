@@ -50,6 +50,20 @@ You need NBA 2K27 (Steam, December 2026 update) with OptiScaler installed in the
 To uninstall, delete `OptiScaler\plugins\SkinSSS.asi`, `SkinSSS.ini` and the `SkinSSS` folder next to them, and
 `mods\char\fpglobal.iff`.
 
+## Game versions
+
+To see your build ID in Steam: right-click NBA 2K27 > Properties > Updates.
+
+| SkinSSS | 26799507 (Dec 5, 2026) | 27078097 (Dec 8, 2026) | Newer builds |
+|---|---|---|---|
+| v1.1.0 | Yes | Yes | Scattering finds its settings by itself |
+| v1.0.0 | Yes | No scattering; shaders and sweat work | No scattering |
+
+Each release also supports the builds that older releases supported. On a newer build, parts that 2K changed fall back to
+the game's own: a recompiled skin shader is simply not replaced, and scattering stays off if its settings can't be found
+with certainty. The exception is `mods\char\fpglobal.iff`, a full copy of a game file: if players' eyes or sweat look wrong
+after an update, remove it until there is a new release.
+
 ## Building from source
 
 The repo contains no game files. The build reads the shaders, meshes and textures it needs from **your own** NBA 2K27
@@ -85,11 +99,11 @@ again; your `SkinSSS.ini` is kept.
 
 ### After a game update
 
-The plugin checks the game executable and stays off on an unknown build; its log says so. Shaders that 2K recompiles
-get new digests. `build_shaders.py` then stops with "no known shader set", and the new digests need adding to
-`tools\build\targets.py` and to the name table in `SkinSSS.cpp`. A new executable also needs an
-entry in the plugin's build table (`kBuilds` in `SkinSSS.cpp`). The patch generators find their anchors by data flow,
-so they usually work on the recompiled shaders unchanged.
+The plugin usually copes by itself (see [Game versions](#game-versions)). Shaders that 2K recompiles get new digests:
+`build_shaders.py` then stops with "no known shader set", and the new digests need adding to `tools\build\targets.py` and
+to the name table in `SkinSSS.cpp`. Keep the old entries, so one release works on old and new builds. To check the
+variable search on a new executable without starting the game, build and run `tools\skinsss\locate_test.cpp`. The patch
+generators find their anchors by data flow, so they usually work on the recompiled shaders unchanged.
 
 ## Settings
 

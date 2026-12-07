@@ -9,8 +9,8 @@
 // writes the current value of those post-effect variables (posteffect_variables.h records: current value, then the
 // default) in the game's memory, and keeps them written (every 50 ms) in case a scene resets them.
 //
-//   - Runs only on the analysed builds (NBA2K27.exe sha256 38168b6b95ebfe81.., aedc1d23f78206b1..): checks the settings name table
-//     prologue + its first name and the ScatterDistance / EyeCausticsIntensity defaults (0.7 / 2.0); else does nothing.
+//   - Known builds (kBuilds): checks the settings name table prologue + its first name. Other builds: locate.h searches for
+//     the variables. Both: the ScatterDistance / EyeCausticsIntensity defaults must be 0.7 / 2.0, else does nothing.
 //   - Memory only, no game file changes, no calls into game code. Game values are saved first and come back when off.
 //   - Controls:
 //       * OptiScaler menu -> Plugins -> "Skin SSS" card (OptiScaler plugin API, plugin_sdk/optiscaler_plugin.h, MIT):
@@ -27,6 +27,7 @@
 #include <dxgi1_6.h>
 #include <detours.h>
 
+#include "locate.h"
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
@@ -140,11 +141,12 @@ struct Build
     uint32_t varDelta;   // added to every Var rva (rvas below are the first build's)
 };
 const Build kBuilds[] = {
+    // keep old rows: every release supports all builds before it
     { "38168b6b95ebfe81 (Aug 2026)", 0x8cb6a0, 0x8cb742, 0x0 },
-    { "aedc1d23f78206b1 (Dec 2026 update)", 0x8d57f0, 0x8d5892, 0x97c50 },
-    { "bc474d06ba1c7f82 (Dec 8 2026 update)", 0x8d5890, 0x8d5932, 0x98c50 },
+    { "aedc1d23f78206b1 (Steam build 26799507)", 0x8d57f0, 0x8d5892, 0x97c50 },
+    { "bc474d06ba1c7f82 (Steam build 27078097)", 0x8d5890, 0x8d5932, 0x98c50 },
 };
-uint32_t g_varDelta = 0;
+int64_t g_varDelta = 0;
 const char* g_buildId = "unknown";
 
 bool CheckBuildAt(uint64_t base, const Build& b)
@@ -169,7 +171,10 @@ bool CheckBuild(uint64_t base)
             g_buildId = b.id;
             return true;
         }
-    return false;
+    static const bool found = LocateVars((const uint8_t*) base, g_varDelta);   // unknown build: search once
+    if (found)
+        g_buildId = "new to this plugin version, variables found automatically";
+    return found;
 }
 
 bool CheckRecords(uint64_t base)
@@ -717,7 +722,7 @@ void DrawCard(void*)
     const OptiPluginApi* a = g_api;
     if (g_failed)
     {
-        a->TextColored(1.0f, 0.4f, 0.3f, 1.0f, "Not active: this NBA2K27.exe is not the analysed build (game update?).");
+        a->TextColored(1.0f, 0.4f, 0.3f, 1.0f, "Scattering not active: this game version is too new for the plugin. Check for a SkinSSS update.");
         return;
     }
     if (!g_ready)
@@ -870,7 +875,7 @@ DWORD WINAPI Worker(LPVOID)
     if (!ok)
     {
         g_failed = true;
-        Log("build check FAILED: not a known NBA2K27.exe build (a game update?). Doing nothing.");
+        Log("build check FAILED: unknown NBA2K27.exe and its scattering variables were not found. Scattering is left alone.");
         return 0;
     }
     Log("build: %s", g_buildId);
