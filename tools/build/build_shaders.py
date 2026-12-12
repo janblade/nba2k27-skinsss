@@ -67,15 +67,19 @@ def main(out):
         ll = dumpbin(by_digest[dg], wd, dg[:16])
         a = os.path.join(wd, f'dl_{dg[:16]}.py')
         b = os.path.join(wd, f'amb_{dg[:16]}.py')
-        c = os.path.join(wd, f'tr_{dg[:16]}.py')
         w = os.path.join(wd, f'wl_{dg[:16]}.py')
         gen('gen_duallobe_cs.py', ll, a)
         gen('gen_skinambient_cs.py', ll, b)
-        gen('gen_transmission_cs.py', ll, c)
+        c = os.path.join(wd, f'tr_{dg[:16]}.py')
+        gen('gen_transmission_cs.py', ll, c)  # ordinary lights only (area lights gated off)
         gen('gen_wetlighting_cs.py', ll, w)   # wet boost + glint, both at D*V*F
         jobs.append((dg, [a, b, c, w], [dg]))
-    for dg in t['blur']:          # Golubev importance-sampled Burley diffusion in the screen-space blur CS
-        jobs.append((dg, ['gen_golubev_blur.py'], [dg]))
+    for dg in t['blur']:          # Burley-profile weights in the screen-space blur CS
+        # gen_golubev_blur.py, fixed 2026-12-12: taps sampled for the same 0.35 profile width the
+        # weights use and clipped to the blur disc (the first version sampled ~0.1 wide: weight spikes on
+        # the sparse outer taps speckled close-ups). sssblur_burley.py is the rollback.
+        dbg = ['blur_tapdebug.py'] if os.environ.get('SKINSSS_BLUR_DEBUG') == '1' else []  # diagnostic tint
+        jobs.append((dg, ['gen_golubev_blur.py'] + dbg, [dg]))
     for dg, also in t['wetskin']:  # wet skin in the replay-quality head / arms PS, also used for the game camera
         ll = dumpbin(by_digest[dg], wd, dg[:16])
         spec = os.path.join(wd, f'ws_{dg[:16]}.py')
