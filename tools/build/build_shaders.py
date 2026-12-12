@@ -63,14 +63,19 @@ def main(out):
     shutil.rmtree(shaders, ignore_errors=True)
     os.makedirs(shaders)
     jobs = []
-    for dg in t['lighting']:      # dual-lobe specular + skin ambient in the deferred skin-tile lighting CS
+    for dg in t['lighting']:      # dual-lobe + ambient + transmission + wet-lighting/glint in the lighting CS
         ll = dumpbin(by_digest[dg], wd, dg[:16])
-        a, b = os.path.join(wd, f'dl_{dg[:16]}.py'), os.path.join(wd, f'amb_{dg[:16]}.py')
+        a = os.path.join(wd, f'dl_{dg[:16]}.py')
+        b = os.path.join(wd, f'amb_{dg[:16]}.py')
+        c = os.path.join(wd, f'tr_{dg[:16]}.py')
+        w = os.path.join(wd, f'wl_{dg[:16]}.py')
         gen('gen_duallobe_cs.py', ll, a)
         gen('gen_skinambient_cs.py', ll, b)
-        jobs.append((dg, [a, b], [dg]))
-    for dg in t['blur']:          # Burley-profile weights in the screen-space blur CS
-        jobs.append((dg, ['sssblur_burley.py'], [dg]))
+        gen('gen_transmission_cs.py', ll, c)
+        gen('gen_wetlighting_cs.py', ll, w)   # wet boost + glint, both at D*V*F
+        jobs.append((dg, [a, b, c, w], [dg]))
+    for dg in t['blur']:          # Golubev importance-sampled Burley diffusion in the screen-space blur CS
+        jobs.append((dg, ['gen_golubev_blur.py'], [dg]))
     for dg, also in t['wetskin']:  # wet skin in the replay-quality head / arms PS, also used for the game camera
         ll = dumpbin(by_digest[dg], wd, dg[:16])
         spec = os.path.join(wd, f'ws_{dg[:16]}.py')
