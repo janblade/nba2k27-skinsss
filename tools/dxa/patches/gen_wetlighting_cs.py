@@ -35,7 +35,8 @@ A_WET = 0.10         # roughness^2 at/below which skin counts as wet (sweat pull
 WET_SLOPE = 6.0      # wetness transition sharpness
 GLINT_K = 0.1718201  # GTA VI's glint factor (the study's 0.1718201)
 GLINT_A = 0.75       # the glint's numerator constant (the variant's one new constant)
-GLINT_B = 2.0        # the glint's floor offset
+GLINT_B = 0.0        # the glint's floor offset: 0 (2026-12-12). GTA VI's +2 applies to the one component it
+                     # scales; as a multiplier on all specular it was a flat 1.38-1.44x boost, not a glint
 GLINT_C = 1.25       # the glint's offset inside the power
 
 

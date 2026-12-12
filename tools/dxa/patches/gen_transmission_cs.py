@@ -3,10 +3,21 @@
 # eaa2_transmission.py (Christensen & Burley 2015 slab transmittance, Jimenez et al. 2010 wrapped
 # back-light), moved from the forward crowd PS to the deferred per-light diffuse: every tile light's
 # diffuse contribution gains
-#   diff_c += STRENGTH * T_c * back * falloff * lightColour_c
-#   T_c    = 0.25 * (exp(-d/l_c) + 3 exp(-d/(3 l_c)))     l = L_MFP [mm], red travels furthest
-#   d      = lerp(D_MAX, D_MIN, thin)                     bright = thin (as on the forward path)
-#   back   = saturate((W - N.L) / (1 + W))                0.3 wrap; only back-lit pixels glow
+#   diff_c += STRENGTH * T_c * back * falloff * lightColour_c * curve_c
+#   T_c    = 0.25 * (exp(-D/l_c) + 3 exp(-D/(3 l_c)))     l = L_MFP [mm], red travels furthest
+#   back   = saturate((W - N.L) / (1 + W))                W = 0: lights behind the surface only
+#   curve_c = the game's own per-channel diffuse curve of this light (the factor its front
+#            diffuse carries), so the transmitted light is scaled like the skin's diffuse
+# Ordinary lights only (gate): in shape a the N.L merge phi P has three arms - saturate(N.L) for
+# ordinary lights, an area-light form factor for type-3 (area) lights, 0 for a degenerate area
+# light. The falloff Q (which holds the distance falloff, the spot cone and the screen-space
+# shadow) is only meaningful for area lights together with their form factor, so a second phi
+# with the same incoming blocks (1 on the N.L arm, 0 on the others) gates the term to ordinary
+# lights. Shape b (no merge) has no area-light path; the gate is 1 there.
+# 2026-12-12 in-game A/B: the first version (no curve, d from %2190, W = 0.3, STRENGTH 1) blew skin
+# out to white: summed over up to 128 tile lights, unshadowed, it outweighed the front lighting.
+# %2190 is not a thickness: each curve is FMax(X_c * %2190, %2190), i.e. the game's diffuse
+# scale. There is no thickness in the G-buffer, so D is a fixed slab depth.
 # Applied at the per-light diffuse products (before the game's cutoff select and the tile
 # accumulation), so the transmission feeds the SSS blur like any other diffuse light.
 #
@@ -16,7 +27,8 @@
 #            Q = Z^2 * Y (the squared distance falloff)
 #   shape b: attn = falloff * Saturate(Dot3) directly (no merge phi)
 #   nl      = the Dot3 behind the Saturate (front N.L; the term wraps -N.L instead)
-#   thin    = the FMax floor of the game's per-channel diffuse curves (its material byte)
+#   curve_c = the per-channel diffuse curve, FMax(X_c * k, k) (k, its floor, must be one value
+#             shared by the three channels - it validates the match)
 #   colour  = K * extract(S, 0/1/2) with S a bufferLoad (the light's intensity x colour)
 #   seam    = the three per-light diffuse products U*C; the channel is whichever of C or U's
 #             operand carries a colour (the game associates R/G and B differently)
@@ -27,13 +39,11 @@ import re
 import struct
 import sys
 
-D_MIN, D_MAX = 0.6, 6.0          # mm: ear rim / nostril .. cheek (as eaa2_transmission.py)
+D = 3.0                          # mm: fixed slab depth (no thickness in the G-buffer)
 L_MFP = (1.0, 0.45, 0.30)        # mm: red travels furthest
-W = 0.3                          # back-light wrap
-STRENGTH = 1.0
-LOG2E = 1.0 / math.log(2.0)
-A = [-LOG2E / l for l in L_MFP]  # exp(-d/l) = exp2(d * a)
-B = [x / 3.0 for x in A]         # exp(-d/3l) = exp2(d * b)
+W = 0.0                          # back-light wrap (0: no front light transmits)
+STRENGTH = 0.5                   # first value after the A/B; tune in game
+T = [0.25 * (math.exp(-D / l) + 3.0 * math.exp(-D / (3.0 * l))) for l in L_MFP]
 
 
 def f(x):
@@ -106,12 +116,12 @@ def find(d):
                         nl = mi.group(1)
                         break
                 if nl:
-                    attn_cands.append((v, q, nl))
+                    attn_cands.append((v, q, nl, p, inc))
         for s, o in ((p, q), (q, p)):
             mi = re.fullmatch(SAT, d.get(s, ''))
             if mi and d.get(mi.group(1), '').startswith('call float @dx.op.dot3.f32') \
                     and re.fullmatch(r'%\d+', o) and binop(d, o, 'fmul'):
-                attn_cands.append((v, o, mi.group(1)))
+                attn_cands.append((v, o, mi.group(1), None, None))
                 break
     if not attn_cands:
         return None
@@ -154,9 +164,9 @@ def find(d):
 
     # (4) the three per-light diffuse products + the thin value (FMax floor of the curves);
     # validated per (attn, colours) candidate - the first combination that yields all three wins
-    for attn, falloff, nl in attn_cands:
+    for attn, falloff, nl, phi, nl_arm in attn_cands:
         for colours in colour_cands:
-            finals = []          # (channel, u, w, w_rhs)
+            finals = []          # (channel, u, w, w_rhs, curve)
             thins = set()
             for u in users(d, attn):
                 ops = binop(d, u, 'fmul')
@@ -173,28 +183,36 @@ def find(d):
                             continue
                         c = wops[0] if wops[1] == u else wops[1]
                         fm = fmax_floor(d, c)
-                        if c in colours or fm:
-                            if fm:
-                                thins.add(fm)
-                            finals.append((colours.index(x), u, w, d[w]))
+                        if fm:
+                            thins.add(fm)
+                            finals.append((colours.index(x), u, w, d[w], c))
                 else:
                     # x = the game's curve (its FMax floor is the thin byte); w = u * colour
                     fm = fmax_floor(d, x)
-                    if fm:
-                        thins.add(fm)
+                    if not fm:
+                        continue
+                    thins.add(fm)
                     for w in users(d, u):
                         wops = binop(d, w, 'fmul')
                         if not wops or u not in wops:
                             continue
                         c = wops[0] if wops[1] == u else wops[1]
                         if c in colours:
-                            finals.append((colours.index(c), u, w, d[w]))
-            if len(finals) == 3 and len(thins) == 1 and len({ch for ch, _, _, _ in finals}) == 3:
-                return attn, falloff, nl, colours, finals, thins.pop()
+                            finals.append((colours.index(c), u, w, d[w], x))
+            if len(finals) == 3 and len(thins) == 1 and len({f[0] for f in finals}) == 3:
+                return attn, falloff, nl, colours, finals, thins.pop(), phi, nl_arm
     return None
 
 
-def spec(falloff, nl_rhs, colours, finals, lo, thin):
+def gate_phi(phi_rhs, nl_arm):
+    """P's phi with 1.0 on the N.L arm and 0.0 on every other arm (same incoming blocks)."""
+    arms = re.findall(r'\[ ([^,]+), (%\d+) \]', phi_rhs)
+    assert len(arms) >= 2 and sum(v == nl_arm for v, _ in arms) == 1, phi_rhs
+    return 'phi float ' + ', '.join(
+        f'[ {"1.000000e+00" if v == nl_arm else "0.000000e+00"}, {b} ]' for v, b in arms)
+
+
+def spec(falloff, nl_rhs, colours, finals, lo, gate):
     # the N.L dot3 is duplicated at the seam: the game's own dot3 sits in one branch of the
     # product block's merge (or feeds it through a saturate), so it does not dominate the seam;
     # its operands do (the normal triple is early, the light direction comes from the light-data
@@ -204,21 +222,13 @@ def spec(falloff, nl_rhs, colours, finals, lo, thin):
         f'%tr.bk0 = fsub fast float {f(W)}, %tr.nl',
         f'%tr.bk1 = fmul fast float %tr.bk0, {f(1.0 / (1.0 + W))}',
         f'%tr.bk = call float @dx.op.unary.f32(i32 7, float %tr.bk1)',
-        f'%tr.dd = fmul fast float {thin}, {f(D_MIN - D_MAX)}',
-        f'%tr.d = fadd fast float %tr.dd, {f(D_MAX)}',
+        f'%tr.k0 = fmul fast float %tr.bk, {falloff}',
+        f'%tr.k = fmul fast float %tr.k0, {gate}',
     ]
     for c in 'rgb':
         i = 'rgb'.index(c)
         blk += [
-            f'%tr.e1{c} = fmul fast float %tr.d, {f(A[i])}',
-            f'%tr.e3{c} = fmul fast float %tr.d, {f(B[i])}',
-            f'%tr.x1{c} = call float @dx.op.unary.f32(i32 21, float %tr.e1{c})',
-            f'%tr.x3{c} = call float @dx.op.unary.f32(i32 21, float %tr.e3{c})',
-            f'%tr.x3m{c} = fmul fast float %tr.x3{c}, 3.000000e+00',
-            f'%tr.t{c} = fadd fast float %tr.x1{c}, %tr.x3m{c}',
-            f'%tr.k{c} = fmul fast float %tr.bk, {falloff}',
-            f'%tr.ks{c} = fmul fast float %tr.k{c}, {f(STRENGTH * 0.25)}',
-            f'%tr.u{c} = fmul fast float %tr.t{c}, %tr.ks{c}',
+            f'%tr.u{c} = fmul fast float %tr.k, {f(STRENGTH * T[i])}',
             f'%tr.v{c} = fmul fast float %tr.u{c}, {colours[i]}',
         ]
 
@@ -228,11 +238,14 @@ def spec(falloff, nl_rhs, colours, finals, lo, thin):
     # the block rides the first product in file order (dominance); every product is renamed + re-added
     first = min(finals, key=lambda t: lo[t[2]])
     edits = [(line(f'{first[2]} = {first[3]}'), 'before', '\n'.join(blk))]
-    for ch, u, w, wrhs in finals:
+    # the curve dominates its own product (it is an operand of it or of its u), so each channel's
+    # curve is applied there, not in the shared block (a later channel's curve may follow it)
+    for ch, u, w, wrhs, curve in finals:
         c = 'rgb'[ch]
         edits += [
             (line(f'{w} = {wrhs}'), 'rename', f'tr.{c}0'),
-            (line(f'%tr.{c}0 = {wrhs}'), 'after', f'{w} = fadd fast float %tr.{c}0, %tr.v{c}'),
+            (line(f'%tr.{c}0 = {wrhs}'), 'after',
+             f'%tr.y{c} = fmul fast float %tr.v{c}, {curve}\n{w} = fadd fast float %tr.{c}0, %tr.y{c}'),
         ]
     return edits
 
@@ -243,10 +256,19 @@ if __name__ == '__main__':
     hit = find(d)
     if hit is None:
         sys.exit(f'{src}: transmission chain not found (need exactly one of each)')
-    attn, falloff, nl, colours, finals, thin = hit
-    edits = spec(falloff, d[nl], colours, finals, lines_of(src), thin)
+    attn, falloff, nl, colours, finals, thin, phi, nl_arm = hit
+    if phi:
+        gate = '%tr.gate'
+    else:
+        gate = '1.000000e+00'
+    edits = spec(falloff, d[nl], colours, finals, lines_of(src), gate)
+    if phi:
+        # the gate phi joins P at the top of the merge block (phis stay grouped there)
+        edits.insert(0, (r'^\s+' + re.escape(f'{phi} = {d[phi]}') + r'(\s*;.*)?$', 'after',
+                         f'%tr.gate = {gate_phi(d[phi], nl_arm)}'))
     with open(out, 'w', encoding='utf-8') as fo:
         fo.write('# generated by gen_transmission_cs.py: attn=%s falloff=%s nl=%s thin=%s colours=%s\n'
                  % (attn, falloff, nl, thin, ','.join(colours)))
         fo.write('EDITS = ' + repr(edits) + '\n')
-    print(src, 'attn=%s falloff=%s nl=%s thin=%s' % (attn, falloff, nl, thin))
+    print(src, 'attn=%s falloff=%s nl=%s gate=%s curves=%s'
+          % (attn, falloff, nl, 'phi' if phi else 'none', ','.join(x[4] for x in finals)))

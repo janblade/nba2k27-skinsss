@@ -9,27 +9,39 @@
 #   Screen-Space Subsurface Scattering Using Burley's Normalized Diffusion", the sampling of Game
 #   A's resolve) draws each tap's radius from the inverse CDF of the profile instead, keeping the
 #   table's direction (already TEA-rotated):
-#     u   = (i + 0.5) / N                                   (N = the sample count, cb259[2])
+#     u   = U_MIN + (1 - U_MIN) * (i + 0.5) / N             (N = the sample count, cb259[2])
 #     g   = 1 + 4u(2u + sqrt(1 + 4u^2))
 #     n   = g^(-1/3)                                        (exp2(-log2(g)/3))
 #     c   = 1 + n + 1/n                                     (g*n^2 = g^(1/3) = 1/n)
-#     r   = 2.0794415*(log2(c) - log2(u)) - 4.158883        (GTA VI's constants, S = 1)
-#     s_i = r(u_i) / r(u_0)                                 (tap 0 at the full radius; s_i <= 1)
-#   The tap offset becomes (table offset / |table offset|) * s_i, so the radius is the sampled one
-#   and the direction is the table's.
+#     r   = 2.0794415*(log2(c) - log2(u)) - 4.158883        (GTA VI's constants; r in units of d)
+#     t_i = WIDTH * r(u_i)                                  (tap radius in blur radii: d = WIDTH)
+#   u is 1 - CDF of the profile, CDF(r) = 1 - exp(-r)/4 - 3 exp(-r/3)/4. U_MIN = 1 - CDF(1/WIDTH) clips
+#   the samples to the blur disc (t <= 1), the same disc the game's table and sssblur_burley.py cover.
+#   The tap offset becomes (table offset / |table offset|) * t_i * R: the sampled radius, the table's
+#   (TEA-rotated) direction. R = the table's disc radius, 1.5 x the mean |offset| of 16 fixed rows.
+#   Fix 2 (2026-12-12, found with blur_tapdebug.py): the table is NOT a unit disc (|offset| < 0.001), so
+#   without R the taps reached > 1000 px: they averaged skin from across the whole screen (orange glow,
+#   soft close-ups) or all missed skin (sharp frames, angle-dependent).
 #
-#   Weights. With the area measure dA = 2*pi*t dt, an estimator weight is P_c(t) * t / q(t), q the
-#   radial sampling density. q(s_i) = r_0 / |dr/du|(u_i), so the correction factor is
-#     f_i = s_i * |dr/du|(u_i) * r_0^-1,   w_c,i = depth * P_c(s_i) * f_i
-#   with the same per-channel Burley profile P_c(t) = 0.5*(exp(-t/d_c) + exp(-t/(3 d_c))),
-#   d_c = WIDTH * [1, Green, Blue] of the blur radius. For uniform-area taps f_i degenerates to a
-#   constant and this is sssblur_burley back; here it keeps the mean of the area-measured profile
-#   while concentrating the samples where the profile has its mass (lower variance at 8..24 taps).
-#   The per-channel weight sums and the final division are unchanged, so the centre tap stays the
-#   anchor (weight 1) and ScatterDistance/ScatterAmount keep their meaning.
+#   Fix 2026-12-12: the first version used t_i = r(u_i) / r(u_0) with unclipped u. That samples a
+#   profile of width 1/r(u_0) (~0.1 of the radius at N = 16) while the weights use WIDTH = 0.35, so the
+#   few outer taps carried weights of several times the rest; with per-pixel rotation and no history
+#   that speckled close-ups. It also lacked the factor 2 below (half the scatter of sssblur_burley).
 #
-#   r_0 and u_0 are per pixel (N is a per-pixel constant); the rest is per tap. All primitives are
-#   the shader's own: sqrt (unary 24), log2 (23), exp2 (21), FAbs (6), FMax (binary 35).
+#   Weights. Each of the N taps stands for (1/N) of u, i.e. an area 2*pi*t*|dt/du_i|/N of the disc; the
+#   game's uniform taps each stand for pi/N with weight P. Matching that scale:
+#     f_i = 2 * t_i * |dt/du_i| = 2 * t_i * WIDTH * (1 - U_MIN) * |dr/du|(u),   w_c,i = depth * P_c(t_i) * f_i
+#   with the per-channel Burley profile P_c(t) = 0.5*(exp(-t/d_c) + exp(-t/(3 d_c))),
+#   d_c = WIDTH * [1, Green, Blue] of the blur radius. The CDF is Burley's R(r) (with its 1/r) while P
+#   has no 1/r (as sssblur_burley.py), so for red w = P*f grows ~ linearly with t: 0.02 at the centre
+#   to 0.91 at the rim (N = 16), sum 5.87 = N * the disc mean of P (0.367), the same total as
+#   sssblur_burley's uniform taps. No weight exceeds the centre tap's 1: no
+#   spikes; green and blue are narrower, so their outer weights only fall. The per-channel sums and the
+#   final division are unchanged: the centre tap stays the anchor (weight 1) and
+#   ScatterDistance/ScatterAmount keep their meaning.
+#
+#   All per tap except 1/N. All primitives are the shader's own: sqrt (unary 24), log2 (23), exp2 (21),
+#   FAbs (6), FMax (binary 35).
 import math
 import re
 import struct
@@ -40,6 +52,10 @@ G_A = 3.0 * math.log(2.0)          # 2.0794415...
 G_B = 2.0 * G_A                    # 4.158883...
 NLOG2E = -1.0 / math.log(2.0)      # exp(-x) = exp2(x * NLOG2E)
 THIRD = 1.0 / 3.0
+R_MAX = 1.0 / WIDTH                  # the blur radius in units of d
+U_MIN = 0.25 * math.exp(-R_MAX) + 0.75 * math.exp(-R_MAX / 3.0)   # 1 - CDF(R_MAX), ~0.304
+U_SPAN = 1.0 - U_MIN
+F_K = 2.0 * WIDTH * U_SPAN          # f = F_K * t * |dr/du|
 EPS = 1.0e-4                       # |offset| floor for the direction divide
 CH = (('r', '%359', '%369'), ('g', '%358', '%370'), ('b', '%357', '%371'))
 
@@ -54,8 +70,8 @@ def line(s):
 
 
 def rad_chain(p, u):
-    """The inverse-CDF radius r and the weight factor f, for the uniform value `u` and prefix `p`.
-    Emits (lines, r_name, f_name)."""
+    """The inverse-CDF radius r (in units of d) for the value `u` (1 - CDF) and prefix `p`; r is
+    %{p}rb, and %{p}gpb / %{p}n / %{p}cb are kept for dr/du."""
     L = [
         f'%{p}u2 = fmul fast float {u}, {u}',
         f'%{p}u4 = fmul fast float %{p}u2, {f(4.0)}',
@@ -92,17 +108,19 @@ def rad_chain(p, u):
 
 def tap_rad(p):
     """Per tap: the radius from the loop counter %342 and the weight factor f. Needs %gb.un (1/N)
-    and %gb.r0i (1/r_0) from the pre block."""
+    from the pre block."""
     L = [
-        # u = (i + 0.5) / N
+        # u = U_MIN + U_SPAN * (i + 0.5) / N
         '%gb.ui = sitofp i32 %342 to float',
         '%gb.uih = fadd fast float %gb.ui, 5.000000e-01',
-        '%gb.u = fmul fast float %gb.uih, %gb.un',
+        '%gb.uu = fmul fast float %gb.uih, %gb.un',
+        f'%gb.us = fmul fast float %gb.uu, {f(U_SPAN)}',
+        f'%gb.u = fadd fast float %gb.us, {f(U_MIN)}',
     ]
     L += rad_chain('gb.', '%gb.u')
     L += [
-        # s = r * r_0^-1
-        '%gb.s = fmul fast float %gb.rb, %gb.r0i',
+        # s = t = WIDTH * r  (blur radii)
+        f'%gb.s = fmul fast float %gb.rb, {f(WIDTH)}',
         # dr/du = 3*(c'/c - 1/u);  c' = (g'/3)*n^2*(1-n^2)
         '%gb.n2 = fmul fast float %gb.n, %gb.n',
         '%gb.n2b = fsub fast float 1.000000e+00, %gb.n2',
@@ -114,9 +132,9 @@ def tap_rad(p):
         '%gb.r3 = fsub fast float %gb.r1, %gb.r2',
         '%gb.du = fmul fast float %gb.r3, 3.000000e+00',
         '%gb.ad = call float @dx.op.unary.f32(i32 6, float %gb.du)',
-        # f = s * |dr/du| * r_0^-1
+        # f = 2 t |dt/du| = F_K * t * |dr/du|
         '%gb.f0 = fmul fast float %gb.s, %gb.ad',
-        '%gb.f = fmul fast float %gb.f0, %gb.r0i',
+        f'%gb.f = fmul fast float %gb.f0, {f(F_K)}',
         # the tap direction: table offset / max(|offset|, EPS), scaled by s
         '%gb.tx = fmul fast float %346, %346',
         '%gb.ty = fmul fast float %347, %347',
@@ -125,21 +143,39 @@ def tap_rad(p):
         f'%gb.ts = call float @dx.op.binary.f32(i32 35, float %gb.tt, float {f(EPS)})',
         '%gb.dx = fdiv fast float %346, %gb.ts',
         '%gb.dy = fdiv fast float %347, %gb.ts',
-        '%gb.dxs = fmul fast float %gb.dx, %gb.s',
-        '%gb.dys = fmul fast float %gb.dy, %gb.s',
+        # offset length = t * R (t in 0..1 of the table's disc; the first version used t alone: 1000x too far)
+        '%gb.sR = fmul fast float %gb.s, %gb.R',
+        '%gb.dxs = fmul fast float %gb.dx, %gb.sR',
+        '%gb.dys = fmul fast float %gb.dy, %gb.sR',
     ]
     return L
 
 
 def pre_block():
-    """Per pixel: 1/N, u_0 = 0.5/N, r_0 and its inverse, and the per-channel profile widths."""
+    """Per pixel: 1/N and the per-channel profile widths."""
     L = [
         '%gb.un = fdiv fast float 1.000000e+00, %78',
-        '%gb.u0h = fmul fast float %gb.un, 5.000000e-01',
     ]
-    L += rad_chain('g0.', '%gb.u0h')
+    # the table's disc radius R: 1.5 * the mean |offset| of rows 0, 16, .., 240 (a uniform disc has mean 2R/3).
+    # Fixed rows, so R is the same for every pixel (no noise). The table is NOT a unit disc: |offset| < 0.001.
+    prev = None
+    for k in range(16):
+        L += [
+            f'%gb.R{k} = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %1, i32 {16 * k})',
+            f'%gb.Rx{k} = extractvalue %dx.types.CBufRet.f32 %gb.R{k}, 0',
+            f'%gb.Ry{k} = extractvalue %dx.types.CBufRet.f32 %gb.R{k}, 1',
+            f'%gb.Rxx{k} = fmul fast float %gb.Rx{k}, %gb.Rx{k}',
+            f'%gb.Ryy{k} = fmul fast float %gb.Ry{k}, %gb.Ry{k}',
+            f'%gb.Rq{k} = fadd fast float %gb.Rxx{k}, %gb.Ryy{k}',
+            f'%gb.Rl{k} = call float @dx.op.unary.f32(i32 24, float %gb.Rq{k})',
+        ]
+        if prev is None:
+            prev = f'%gb.Rl{k}'
+        else:
+            L.append(f'%gb.Rs{k} = fadd fast float {prev}, %gb.Rl{k}')
+            prev = f'%gb.Rs{k}'
     L += [
-        '%gb.r0i = fdiv fast float 1.000000e+00, %g0.rb',
+        f'%gb.R = fmul fast float {prev}, {f(1.5 / 16.0)}',
         # the profile widths, as sssblur_burley.py has them
         '%bs.cb257 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %1, i32 257)',
         '%bs.sg = extractvalue %dx.types.CBufRet.f32 %71, 2',
